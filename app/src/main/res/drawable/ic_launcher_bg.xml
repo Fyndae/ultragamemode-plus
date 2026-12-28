@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ultra Game Mode+ Ultimate — Black Rose Isometric Halftone Adaptive Background | Author: Rakibul Islam Rifat / Black Rose -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="8"
+                android:endX="98"
+                android:endY="100"
+                android:type="linear">
+                <item android:color="#FF090B12" android:offset="0.0" />
+                <item android:color="#FF121624" android:offset="0.52" />
+                <item android:color="#FF1A0D1C" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Ambient Dual-Tone Cyber Aura (Electric Cyan top-left + Black Rose Crimson bottom-right) -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="32"
+                android:centerY="28"
+                android:gradientRadius="56"
+                android:type="radial">
+                <item android:color="#3638BDF8" android:offset="0.0" />
+                <item android:color="#0038BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="80"
+                android:centerY="80"
+                android:gradientRadius="54"
+                android:type="radial">
+                <item android:color="#3DFF2E63" android:offset="0.0" />
+                <item android:color="#00FF2E63" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
