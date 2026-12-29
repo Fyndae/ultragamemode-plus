@@ -1,12 +1,11 @@
 # Ultra Game Mode+ Ultimate
 
-Advanced **Root + LSPosed (`libxposed` API 102)** gaming performance, thermal control, Direct Drive bypass charging, and OriginOS GameCube/GameBar unlock suite for Vivo/iQOO devices running **OriginOS**.
+[![Version](https://img.shields.io/badge/Version-v10.2--Ultimate-blue?style=flat-square)](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate)
+[![OriginOS](https://img.shields.io/badge/OriginOS-7%20%7C%206-111111?style=flat-square)](#compatibility)
+[![Android](https://img.shields.io/badge/Android-12--17-3DDC84?style=flat-square)](#compatibility)
+[![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-orange?style=flat-square)](#requirements)
 
-- **Package:** `com.ultragamemode.plus`
-- **Latest Version:** `v10.2-Ultimate` (`versionCode = 1005`)
-- **Platform:** Android 12–17 (`minSdk 31`, `targetSdk 35`) — OriginOS 6 / 7 & Android 17 (`GameCube 15.0.08+`)
-- **Latest Download:** [v10.2-Ultimate Release](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate)
-- **Author:** Rakibul Islam Rifat / Black Rose
+A clean, hardware-level **Root + LSPosed** gaming performance, thermal control, Direct Drive bypass charging, and **GameCube / GameBar** unlock suite built specifically for **Vivo / iQOO devices running OriginOS 7** (with backward support for OriginOS 6 and Android 17 GameCube 15.0.08+).
 
 ---
 
@@ -20,55 +19,54 @@ Advanced **Root + LSPosed (`libxposed` API 102)** gaming performance, thermal co
 
 ## Features
 
-### Dashboard
-- Real-time hardware status badges (**Root Ready**, **LSPosed Active**, **Q2 Chip**, detected game count).
-- Live telemetry for **CPU peak & per-cluster clocks**, **GPU frequency & load**, **RAM usage**, and **CPU / Battery temperature & wattage**.
-- **Temporary-Root Safe Mode**: runtime tweaks revert cleanly on reboot without modifying system partitions.
-- Live **Battery Power Flow** graph (`W` / `mA`).
+| Category | Highlights |
+| :--- | :--- |
+| **Dashboard** | Live hardware status badges (**Root Ready**, **LSPosed Active**, **Q2 Chip**, detected games), CPU peak & per-cluster clocks, GPU clock/load, RAM usage, CPU/battery temps, and real-time **Battery Power Flow** (`W` / `mA`). |
+| **CPU / GPU** | Manual runtime thermal limit bypass with mandatory **Emergency Cutoff Temperature** (e.g. `105°C` ceiling that restores stock thermals & halves clocks), **Auto Thermal Bypass in MONSTER+**, **Lock All CPU Clusters**, and **Peak GPU Frequency Lock** (Adreno KGSL OPP 0). |
+| **Power & RAM** | Live battery telemetry (`W`, `mA`, `%`, `°C`, `V`), **Direct Drive Hardware Bypass** with `≥25%` floor and `250ms` safety guard, **Use Direct Drive in GameBar**, and **Auto-Off Bypass on Game Exit**. |
+| **Display & Touch** | **Panel Refresh Rate Unlock** (`Auto` / `60` / `90` / `120` / `144Hz`) via SurfaceFlinger, runtime **Color Saturation** boost (`1.00x` stock), **Keep Screen On While Monitoring**, **Unlock Max GameCube Touch Rate**, and **Runtime Touch Response Boost**. |
+| **Safety** | **Temporary-Root Safe Mode** — all runtime tweaks revert cleanly on reboot without modifying system partitions. |
 
-### CPU / GPU
-- **Thermal Control**: manual runtime thermal limit bypass with mandatory configurable **Emergency Cutoff Temperature** (e.g. `105°C` real-temp ceiling that restores stock thermals & halves clocks automatically).
-- **Auto Thermal Bypass in MONSTER+**: suspends thermal limits during MONSTER+ and restores stock thermals on game exit.
-- **Lock All CPU Clusters**: applies `performance` governor and peak frequency across all clusters in MONSTER+.
-- **Peak GPU Frequency Lock**: pins Adreno KGSL OPP 0 with force clock, bus, rail, and no-nap in MONSTER+.
+---
 
-### Power & RAM
-- Live battery readout (**W**, **mA**, **%**, **°C**, **V**, charging state, node status).
-- **Direct Drive Hardware Bypass**: routes power directly to the system when USB charger is plugged in, with a **≥25% floor** and **250ms safety guard**.
-- **Use Direct Drive in GameBar**: integrates Vivo GameBar's Bypass Charging toggle directly with true hardware Direct Drive.
-- **Auto-Off Bypass on Game Exit**: automatically restores normal charging when exiting a game (and always disables on unplug or `<25%`).
+## Compatibility
 
-### Display & Touch
-- **Panel Refresh Rate Unlock**: unlocks hardware display modes via SurfaceFlinger (`Auto`, `60Hz`, `90Hz`, `120Hz`, `144Hz`) without modifying system partitions.
-- **Color Saturation**: runtime SurfaceFlinger vibrancy boost (`1.00x` stock, auto-resets on reboot).
-- **Keep Screen On While Monitoring**: prevents screen timeout while Ultra Game Mode+ is open.
-- **Unlock Max GameCube Touch Rate**: unlocks maximum hardware touch polling tiers and competition parameters inside OriginOS GameBar.
-- **Runtime Touch Response Boost**.
-
-### Compatibility & Localization
-- **OriginOS 6/7 & Android 17** support (`GameCube 15.0.08.02_de`+) with dual/dynamic hook resolution.
-- **4 Languages**: English (`en`), Simplified Chinese (`zh-CN`), Vietnamese (`vi`), and Russian (`ru`) with live in-app switching.
-- Protected with R8 minification, rolling-XOR string vault (`StrVault`), runtime SHA-256 signature verification (`IntegrityGuard`), and native shield (`libugm_shield.so`).
+| Item | Details |
+| :--- | :--- |
+| **OS** | **OriginOS 7** (primary target), OriginOS 6 |
+| **Android** | Android 12–17 (`minSdk 31`, `targetSdk 35`) |
+| **GameCube** | OriginOS GameCube / GameBar (including Android 17 `GameCube 15.0.08+` via dual/dynamic hook resolution) |
+| **Devices** | Vivo / iQOO devices with root access |
+| **Languages** | English (`en`), Simplified Chinese (`zh-CN`), Vietnamese (`vi`), Russian (`ru`) |
 
 ---
 
 ## Requirements
 
-- Root access (Magisk / KernelSU / APatch)
-- **LSPosed** (modern `libxposed` API 102 support)
-- Supported Vivo / iQOO device running OriginOS
+- **Root access** (Magisk / KernelSU / APatch)
+- **LSPosed** with modern `libxposed` **API 102** support
+- **Vivo / iQOO** device running **OriginOS 7** (or compatible OriginOS 6 / Android 17 build)
 
 ---
 
 ## Installation
 
-1. Download `UltraGameModePlus-v10.2-Ultimate.apk` from [Releases](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate).
+1. Download **`UltraGameModePlus-v10.2-Ultimate.apk`** from [Releases](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate).
 2. Install the APK and enable the module in **LSPosed Manager**.
-3. Check the required scopes (GameCube / System UI / target services) and reboot if prompted.
-4. Grant root permission on first launch.
+3. Select the required module scopes (GameCube / System UI / target services) and reboot if prompted.
+4. Open **Ultra Game Mode+** and grant root access on first launch.
 
 ---
 
-## Disclaimer
+## Security & Architecture
 
-This tool modifies runtime kernel, thermal, power, and display parameters via root and LSPosed hooks. Use responsibly and monitor device temperatures — especially when using manual thermal bypass.
+- **Package:** `com.ultragamemode.plus` (`v10.2-Ultimate`, `versionCode = 1005`)
+- **Engine:** LSPosed `libxposed` API 102 + `libsu` persistent root shell
+- **Protection:** R8 minification, rolling-XOR string encryption (`StrVault`), runtime SHA-256 signature verification (`IntegrityGuard`), and native shield (`libugm_shield.so`)
+
+---
+
+## Credits & Disclaimer
+
+- **Author:** Rakibul Islam Rifat / Black Rose
+- **Disclaimer:** This module adjusts runtime kernel, thermal, power, and display parameters via root and LSPosed hooks. Use responsibly and monitor device temperatures — especially when disabling thermal limits manually.
