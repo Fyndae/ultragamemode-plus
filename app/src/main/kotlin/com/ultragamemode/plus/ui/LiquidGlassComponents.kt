@@ -317,7 +317,8 @@ fun UltraToggleRow(
                 onCheckedChange = { if (enabled) state.setBool(key, it) },
                 surfaceColor = UltraPalette.cardBg(isDark),
                 isDark = isDark,
-                accentColor = accent
+                accentColor = accent,
+                enabled = enabled
             )
         }
     }
@@ -403,7 +404,8 @@ fun UltraSliderRow(
             valueRange = valueRange,
             surfaceColor = UltraPalette.cardBg(isDark),
             isDark = isDark,
-            accentColor = accent
+            accentColor = accent,
+            enabled = enabled
         )
     }
 }
@@ -963,7 +965,8 @@ fun LiquidGlassSwitch(
     surfaceColor: Color,
     isDark: Boolean,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -971,6 +974,7 @@ fun LiquidGlassSwitch(
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val latestChecked by rememberUpdatedState(checked)
     val latestOnChange by rememberUpdatedState(onCheckedChange)
+    val latestEnabled by rememberUpdatedState(enabled)
 
     val trackOff = if (isDark) Color(0xFF787880).copy(alpha = 0.36f) else Color(0xFF787878).copy(alpha = 0.20f)
     val dragWidthPx = with(density) { 20f.dp.toPx() }
@@ -989,19 +993,27 @@ fun LiquidGlassSwitch(
             pressedScale = 1.48f,
             onDragStarted = {},
             onDragStopped = {
-                val target = if (didDrag) targetValue >= 0.5f else !latestChecked
-                didDrag = false
-                fraction = if (target) 1f else 0f
-                animateToValue(fraction)
-                if (target != latestChecked) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    latestOnChange(target)
+                if (!latestEnabled) {
+                    didDrag = false
+                    fraction = if (latestChecked) 1f else 0f
+                    animateToValue(fraction)
+                } else {
+                    val target = if (didDrag) targetValue >= 0.5f else !latestChecked
+                    didDrag = false
+                    fraction = if (target) 1f else 0f
+                    animateToValue(fraction)
+                    if (target != latestChecked) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        latestOnChange(target)
+                    }
                 }
             },
             onDrag = { _, dragAmount ->
-                if (!didDrag && abs(dragAmount.x) > 0.25f) didDrag = true
-                val delta = dragAmount.x / dragWidthPx.coerceAtLeast(1f)
-                fraction = (if (isLtr) fraction + delta else fraction - delta).coerceIn(0f, 1f)
+                if (latestEnabled) {
+                    if (!didDrag && abs(dragAmount.x) > 0.25f) didDrag = true
+                    val delta = dragAmount.x / dragWidthPx.coerceAtLeast(1f)
+                    fraction = (if (isLtr) fraction + delta else fraction - delta).coerceIn(0f, 1f)
+                }
             }
         )
     }
@@ -1040,12 +1052,16 @@ fun LiquidGlassSwitch(
                     val f = damped.value.coerceIn(0f, 1f)
                     drawRect(androidx.compose.ui.graphics.lerp(trackOff, accentColor, f))
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        latestOnChange(!latestChecked)
-                    }
-                }
+                .then(
+                    if (enabled) {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                latestOnChange(!latestChecked)
+                            }
+                        }
+                    } else Modifier
+                )
                 .size(64.dp, 28.dp)
         )
 
@@ -1060,7 +1076,7 @@ fun LiquidGlassSwitch(
                         lerp(-padPx, -(padPx + dragWidthPx), f)
                     }
                 }
-                .then(damped.modifier)
+                .then(if (enabled) damped.modifier else Modifier)
                 .drawBackdrop(
                     backdrop = combinedThumbBackdrop,
                     shape = { CircleShape },
@@ -1118,7 +1134,8 @@ fun LiquidGlassSlider(
     surfaceColor: Color,
     isDark: Boolean,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1126,6 +1143,7 @@ fun LiquidGlassSlider(
     val latestValue by rememberUpdatedState(value)
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnFinish by rememberUpdatedState(onValueChangeFinished)
+    val latestEnabled by rememberUpdatedState(enabled)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
 
     val trackOff = if (isDark) Color(0xFF787880).copy(alpha = 0.36f) else Color(0xFF787878).copy(alpha = 0.20f)
@@ -1155,18 +1173,25 @@ fun LiquidGlassSlider(
                 pressedScale = 1.48f,
                 onDragStarted = {},
                 onDragStopped = {
-                    if (didDrag) {
+                    if (!latestEnabled) {
                         didDrag = false
-                        latestOnChange(targetValue)
+                        animateToValue(latestValue.coerceIn(valueRange.start, valueRange.endInclusive))
+                    } else {
+                        if (didDrag) {
+                            didDrag = false
+                            latestOnChange(targetValue)
+                        }
+                        latestOnFinish()
                     }
-                    latestOnFinish()
                 },
                 onDrag = { _, dragAmount ->
-                    if (!didDrag && abs(dragAmount.x) > 0.2f) didDrag = true
-                    val delta = span * (dragAmount.x / travelPx) * (if (isLtr) 1f else -1f)
-                    val next = (targetValue + delta).coerceIn(valueRange.start, valueRange.endInclusive)
-                    updateValue(next)
-                    latestOnChange(next)
+                    if (latestEnabled) {
+                        if (!didDrag && abs(dragAmount.x) > 0.2f) didDrag = true
+                        val delta = span * (dragAmount.x / travelPx) * (if (isLtr) 1f else -1f)
+                        val next = (targetValue + delta).coerceIn(valueRange.start, valueRange.endInclusive)
+                        updateValue(next)
+                        latestOnChange(next)
+                    }
                 }
             )
         }
@@ -1201,16 +1226,20 @@ fun LiquidGlassSlider(
                     .height(6.dp)
                     .clip(CircleShape)
                     .background(trackOff)
-                    .pointerInput(travelPx, valueRange) {
-                        detectTapGestures { offset ->
-                            val frac = ((offset.x - thumbWPx / 2f) / travelPx).coerceIn(0f, 1f)
-                            val target = (if (isLtr) valueRange.start + frac * span else valueRange.endInclusive - frac * span)
-                                .coerceIn(valueRange.start, valueRange.endInclusive)
-                            damped.animateToValue(target)
-                            latestOnChange(target)
-                            latestOnFinish()
-                        }
-                    }
+                    .then(
+                        if (enabled) {
+                            Modifier.pointerInput(travelPx, valueRange) {
+                                detectTapGestures { offset ->
+                                    val frac = ((offset.x - thumbWPx / 2f) / travelPx).coerceIn(0f, 1f)
+                                    val target = (if (isLtr) valueRange.start + frac * span else valueRange.endInclusive - frac * span)
+                                        .coerceIn(valueRange.start, valueRange.endInclusive)
+                                    damped.animateToValue(target)
+                                    latestOnChange(target)
+                                    latestOnFinish()
+                                }
+                            }
+                        } else Modifier
+                    )
             )
             Box(
                 modifier = Modifier
@@ -1225,7 +1254,7 @@ fun LiquidGlassSlider(
         Box(
             modifier = Modifier
                 .offset { IntOffset(if (isLtr) xPx else -xPx, 0) }
-                .then(damped.modifier)
+                .then(if (enabled) damped.modifier else Modifier)
                 .drawBackdrop(
                     backdrop = combinedThumbBackdrop,
                     shape = { CircleShape },

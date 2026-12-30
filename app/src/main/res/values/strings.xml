@@ -38,7 +38,7 @@
     <string name="chip_usb_in">USB IN</string>
     <string name="waveform_title_watts">Battery Power Flow (W)</string>
     <string name="waveform_title_ma">Battery Current Flow (mA)</string>
-    <string name="waveform_subtitle">Near-zero green band confirms hardware bypass isolation</string>
+    <string name="waveform_subtitle">Near-zero green band confirms bypass isolation</string>
     <string name="waveform_max_w_fmt">Max %1$.1fW</string>
     <string name="waveform_max_ma_fmt">Max %1$.0f mA</string>
     <string name="waveform_bypass_zone">Bypass Zone</string>
@@ -53,7 +53,7 @@
     <string name="sec_status_verified">APK Signature Verified (SHA-256)</string>
     <string name="sec_status_tampered">Integrity Check Failed</string>
     <string name="toast_blocked_tamper">Blocked: APK integrity verification failed</string>
-    <string name="dash_subtitle">v10.2 Ultimate · Dashboard</string>
+    <string name="dash_subtitle">v10.4 Ultimate · Dashboard</string>
     <string name="pill_thermal_guard">THERMAL GUARD</string>
     <string name="pill_manual">MANUAL</string>
     <string name="pill_overdrive">OVERDRIVE</string>
@@ -78,7 +78,7 @@
     <string name="dash_tag_manual_cpugpu">Manual CPU/GPU</string>
     <string name="dash_tag_thermal_off">Thermal OFF</string>
     <string name="dash_tag_hz_lock_fmt">%1$dHz Lock</string>
-    <string name="dash_standby_safe_note">Standby · Temporary-Root Safe Mode (all runtime tweaks revert cleanly on reboot)</string>
+    <string name="dash_standby_safe_note">Standby · Runtime clocks &amp; thermals revert on reboot (use Full Cleanup in Settings to scrub persist props &amp; profiles)</string>
     <string name="sec_live_power_telemetry">Live Power Telemetry</string>
     <string name="sec_originos_auto_mode">OriginOS Auto Mode</string>
     <string name="monster_tier_title">MONSTER+ Boost Tier</string>
@@ -86,7 +86,7 @@
     <string name="monster_tier_dynamic">Dynamic Peak</string>
     <string name="monster_tier_overdrive">Extreme Overdrive</string>
     <string name="sec_quick_toggles">Quick Toggles</string>
-    <string name="quick_hz_title_fmt">Unlock Max Refresh Rate (%1$d Hz)</string>
+    <string name="quick_hz_title_fmt">Max Refresh Rate (%1$d Hz)</string>
     <string name="quick_hz_locked_fmt">Locked to %1$d Hz via SurfaceFlinger</string>
     <string name="quick_hz_auto_fmt">Auto (%1$d Hz) · Unlock full %2$d Hz at runtime</string>
     <string name="quick_hud_title">Floating Performance HUD</string>
@@ -102,8 +102,8 @@
     <string name="thermal_sum_off_fmt">Off · Suspends thermal throttling at runtime with mandatory %1$d°C real-temp cutoff.</string>
     <string name="thermal_cutoff_title">Emergency Cutoff Temperature</string>
     <string name="thermal_cutoff_summary">Automatically restores stock thermals &amp; halves clocks if real CPU/GPU temp reaches this ceiling</string>
-    <string name="thermal_auto_monster_title">Auto Thermal Bypass in MONSTER+</string>
-    <string name="thermal_auto_monster_summary">Suspends thermal limits automatically in MONSTER+ and restores stock thermals on game exit</string>
+    <string name="thermal_auto_monster_title">MONSTER+ Thermal Bypass</string>
+    <string name="thermal_auto_monster_summary">Suspends thermal limits in MONSTER+ (with mandatory CPU/Battery safety cutoff) and restores stock thermals on game exit</string>
     <string name="sec_monster_cpugpu">MONSTER+ Auto CPU / GPU</string>
     <string name="cpu_lock_all_title">Lock All CPU Clusters</string>
     <string name="cpu_lock_all_summary">Applies performance governor &amp; peak frequency across all clusters in MONSTER+</string>
@@ -215,10 +215,10 @@
     <string name="hz_unlock_summary_fmt">Active physical rate: %1$d Hz · Unlocks full hardware display modes via SurfaceFlinger without modifying system partitions</string>
     <string name="color_sat_title">Color Saturation</string>
     <string name="color_sat_summary">Runtime SurfaceFlinger vibrancy boost (1.00x = stock, auto-resets on reboot)</string>
-    <string name="keep_screen_on_title">Keep Screen On While Monitoring</string>
+    <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_summary">Prevents screen timeout while Ultra Game Mode+ is open</string>
     <string name="sec_touch_sampling">Touch Sampling &amp; Response</string>
-    <string name="touch_gc_unlock_title">Unlock Max GameCube Touch Rate</string>
+    <string name="touch_gc_unlock_title">Max GameBar Touch Rate</string>
     <string name="touch_gc_unlock_summary">Unlocks maximum hardware touch polling tiers &amp; competition parameters inside OriginOS GameBar</string>
     <string name="touch_disabled_note">Touch polling interface not detected</string>
     <string name="touch_runtime_title">Runtime Touch Response Boost</string>
@@ -288,7 +288,7 @@
     <string name="dlg_touch_interval">INTERVAL</string>
     <string name="dlg_touch_swipe_here">Swipe rapidly here</string>
     <string name="settings_title">Settings</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.2 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
     <string name="sec_hud_fps">Floating HUD &amp; FPS Stats</string>
     <string name="hud_mode_off">Off</string>
     <string name="hud_mode_fps">FPS</string>
@@ -346,8 +346,14 @@
     <string name="import_backup_summary">Restore previously exported JSON configuration live</string>
     <string name="reset_all_title">Stop All &amp; Reset to Defaults</string>
     <string name="reset_all_summary">Stops all runtime tuning, restores stock clocks/thermals/display &amp; resets defaults</string>
+    <string name="full_cleanup_title">Full Cleanup / Revert All</string>
+    <string name="full_cleanup_summary">Removes all persist.* props, global whitelists, /data/vendor/gaming/*-gpu profiles &amp; runtime files for a 100% clean uninstall or temporary-root revert</string>
+    <string name="full_cleanup_dlg_title">Full Cleanup &amp; Revert All?</string>
+    <string name="full_cleanup_dlg_body">This stops all engines, restores 100% stock clocks/thermals/display/Direct Drive, deletes all persist.* properties, clears global VAA/VSR/XPQ whitelists, and removes /data/vendor/gaming/*-gpu &amp; /data/local/tmp/ugm_* files.</string>
+    <string name="full_cleanup_confirm_btn">Clean &amp; Revert</string>
+    <string name="toast_full_cleanup_done">Full cleanup complete • All persist props, whitelists &amp; GPU profiles removed</string>
     <string name="sec_about_credits">About &amp; Credits</string>
-    <string name="about_version_badge" translatable="false">v10.2 Ultimate</string>
+    <string name="about_version_badge" translatable="false">v10.4 Ultimate</string>
     <string name="about_author_label">Author · %1$s</string>
     <string name="about_credits_detail">Engineered by Rakibul Islam Rifat (Black Rose) for iQOO &amp; Vivo OriginOS · Direct Drive Hardware Bypass · Q-Chip Visual Engine · Full CPU/GPU, Display &amp; Touch Suite</string>
     <string name="about_native_shield_fmt">Native JNI Shield (%1$s) · Cert SHA-256: %2$s…</string>

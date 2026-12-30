@@ -114,12 +114,15 @@ class UltraState(val appContext: Context) {
         } catch (_: Throwable) {}
         // Load persisted preferences strictly on Dispatchers.IO (zero main-thread disk I/O)
         scope.launch {
+            val prefs = appContext.getSharedPreferences("ugm_ui_local", Context.MODE_PRIVATE)
+            val savedAlpha = prefs.getFloat("hud_opacity", 0.82f).coerceIn(0.35f, 0.96f)
             val clEnabled = BypassController.isChargeLimitEnabled(appContext)
             val clPct = BypassController.getChargeLimitPct(appContext)
             val hasBkp = HardwareTuner.hasOriginalBackup(appContext)
             HardwareTuner.loadFpsSessions(appContext)
             val rep = IntegrityGuard.verify(appContext)
             withContext(Dispatchers.Main) {
+                hudOpacity = savedAlpha
                 chargeLimitEnabled = clEnabled
                 chargeLimitPct = clPct
                 hasOriginalHwBackup = hasBkp
@@ -168,6 +171,7 @@ class UltraState(val appContext: Context) {
     fun changeLanguage(activityOrCtx: Context, tag: String) {
         selectedLanguageTag = tag
         LocaleHelper.applyLanguage(activityOrCtx, tag)
+        refreshBridgeStatus()
     }
 
     fun refreshNow() {
@@ -282,6 +286,8 @@ class UltraState(val appContext: Context) {
                     ToggleResult.RefusedUnplugged -> toast(str(R.string.toast_dd_refused_unplugged))
                     is ToggleResult.RefusedLowBattery ->
                         toast(str(R.string.toast_dd_refused_low_batt_fmt, res.capacity, SysfsPaths.MIN_SAFE_CAPACITY))
+                    is ToggleResult.RefusedOverheat ->
+                        toast(String.format(java.util.Locale.US, "Refused: Battery %.1f°C ≥ 46.0°C", res.tempC))
                     ToggleResult.NoRoot -> toast(str(R.string.toast_root_required))
                     ToggleResult.NodeMissing -> toast(str(R.string.toast_dd_node_missing))
                     is ToggleResult.WriteFailed -> toast(str(R.string.toast_failed_fmt, res.detail))
@@ -317,7 +323,7 @@ class UltraState(val appContext: Context) {
 
     fun toggleManualThermalBypass(enable: Boolean) {
         if (!checkIntegrityOrWarn()) return
-        val cutoff = getInt("persist.ugm.thermal_cutoff_c", 105).coerceIn(85, 105)
+        val cutoff = getInt("persist.ugm.thermal_cutoff_c", 90).coerceIn(80, 95)
         scope.launch {
             HardwareTuner.setThermalBypassStandalone(enable, cutoff)
             withContext(Dispatchers.Main) {
@@ -446,6 +452,10 @@ class UltraState(val appContext: Context) {
 
     fun updateHudOpacity(alpha: Float) {
         hudOpacity = alpha.coerceIn(0.35f, 0.96f)
+        scope.launch {
+            appContext.getSharedPreferences("ugm_ui_local", Context.MODE_PRIVATE)
+                .edit().putFloat("hud_opacity", hudOpacity).apply()
+        }
         val curMode = OverlayHudService.activeMode.value
         if (OverlayHudService.running.value && curMode != "off") {
             OverlayHudService.start(appContext, curMode, hudOpacity)
@@ -565,6 +575,32 @@ class UltraState(val appContext: Context) {
     fun resetAll() {
         applyBatch(UltraBridge.buildResetDefaults(), str(R.string.toast_reset_defaults))
         stopAllAndRestoreStock()
+    }
+
+    // Full Cleanup / Revert All: removes all persist.* props, global whitelists,
+    // /data/vendor/gaming/<pkg>-gpu profiles, /data/local/tmp/ugm_* files, stops services,
+    // and restores 100% untouched stock state.
+    fun fullCleanupAndRevertAll() {
+        OverlayHudService.stop(appContext)
+        ManualTuningService.stop(appContext)
+        keepScreenOn = false
+        chargeLimitEnabled = false
+        chargeLimitPct = 80
+        scope.launch {
+            BypassController.resetAllForCleanup(appContext)
+            HardwareTuner.stopAllAndRestoreStock(appContext)
+            UltraBridge.fullCleanupAndRevertAllAsync(appContext) { ok ->
+                val defs = UltraBridge.buildResetDefaults()
+                cache.clear()
+                for ((k, v) in defs) cache[k] = v
+                revision++
+                com.ultragamemode.plus.core.ActivityLog.add(
+                    "Cleanup",
+                    "Full cleanup completed: scrubbed persist.* props, whitelists & /data/vendor/gaming/*-gpu"
+                )
+                toast(if (ok) str(R.string.toast_full_cleanup_done) else str(R.string.toast_stopped_all))
+            }
+        }
     }
 
     fun str(@StringRes id: Int, vararg args: Any): String {

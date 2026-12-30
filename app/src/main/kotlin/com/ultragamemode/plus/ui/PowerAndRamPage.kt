@@ -235,6 +235,7 @@ fun PowerAndRamPage(
                     summary = stringResource(R.string.ram_profile_summary),
                     accentOverride = UltraPalette.accent(isDark),
                     onSelected = { state.applyRamUfsProfile(it) },
+                    enabled = state.isRootAvailable && state.integrityReport.isUntampered(),
                     showDivider = false
                 )
                 UltraToggleRow(

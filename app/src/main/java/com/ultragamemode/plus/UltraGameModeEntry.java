@@ -22,7 +22,7 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * Ultra Game Mode+ v10.1 Ultimate — Standalone LSPosed API 102 Entry Point.
+ * Ultra Game Mode+ v10.4 Ultimate — Standalone LSPosed API 102 Entry Point.
  * Author: Rakibul Islam Rifat / Black Rose.
  *
  * Unified OriginOS 6 & OriginOS 7 / Android 17 hook suite supporting iQOO & Vivo (QCOM & MTK).
@@ -31,7 +31,12 @@ import io.github.libxposed.api.XposedModuleInterface;
  */
 public class UltraGameModeEntry extends XposedModule {
 
+    private static volatile String sModuleApkPath = "";
     private String processName = "";
+
+    public static String getModuleApkPath() {
+        return sModuleApkPath;
+    }
     private volatile boolean sysPropsHooked = false;
     private volatile boolean gameCubeHooked = false;
     private volatile boolean gameWatchHooked = false;
@@ -63,12 +68,18 @@ public class UltraGameModeEntry extends XposedModule {
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
         try {
             this.processName = param.getProcessName() != null ? param.getProcessName() : "";
+            try {
+                android.content.pm.ApplicationInfo ai = getModuleApplicationInfo();
+                if (ai != null && ai.sourceDir != null && !ai.sourceDir.isEmpty()) {
+                    sModuleApkPath = ai.sourceDir;
+                }
+            } catch (Throwable ignored) {}
             if (IntegrityGuard.isTampered(null)) {
                 HookResolver.warn("Integrity check failed on load; hooks suspended.", null);
                 return;
             }
             UltraConf.init(this, this.processName);
-            HookResolver.log("v10.2 Ultimate (" + NativeShield.author() + ") loaded in " + this.processName);
+            HookResolver.log("v10.4 Ultimate (" + NativeShield.author() + ") loaded in " + this.processName);
             if (isTargetProcess(this.processName)) {
                 installSystemPropertyOverrides();
             }

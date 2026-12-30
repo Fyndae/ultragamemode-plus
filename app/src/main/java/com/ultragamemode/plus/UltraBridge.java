@@ -15,6 +15,7 @@ import android.util.Log;
 import androidx.compose.runtime.Immutable;
 
 import com.topjohnwu.superuser.Shell;
+import com.ultragamemode.plus.core.LocaleHelper;
 import com.ultragamemode.plus.security.IntegrityGuard;
 import com.ultragamemode.plus.security.StrVault;
 
@@ -40,7 +41,7 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
 /**
- * Dual-channel live bridge for Ultra Game Mode+ v10.1 Ultimate (Author: Rakibul Islam Rifat / Black Rose):
+ * Dual-channel live bridge for Ultra Game Mode+ v10.4 Ultimate (Author: Rakibul Islam Rifat / Black Rose):
  *  1. LSPosed API 102 RemotePreferences ("config") -> zero-latency live sync to GameCube/GameWatch hooks.
  *  2. Auto-Lifecycle Root Hardware Engine via persistent libsu global-mount-master session.
  */
@@ -184,8 +185,29 @@ public final class UltraBridge {
             appCtx = ctx.getApplicationContext();
             if (localPrefs == null) {
                 localPrefs = appCtx.getSharedPreferences("ugm_local_prefs", Context.MODE_PRIVATE);
+                migrateLegacyCutoffIfNeeded(localPrefs, false);
             }
         }
+    }
+
+    private static void migrateLegacyCutoffIfNeeded(SharedPreferences sp, boolean isRemote) {
+        if (sp == null) return;
+        try {
+            String flagKey = isRemote ? "_mig_v103_cutoff_r" : "_mig_v103_cutoff_l";
+            SharedPreferences lp = localPrefs;
+            if (lp != null && lp.getBoolean(flagKey, false)) return;
+            String cur = sp.getString("thermal_cutoff_c", null);
+            if (cur != null) {
+                int val = parseInt(cur, 90);
+                if (val > 95 || val < 80) {
+                    int safeVal = val > 95 ? 90 : 80;
+                    sp.edit().putString("thermal_cutoff_c", String.valueOf(safeVal)).apply();
+                }
+            }
+            if (lp != null) {
+                lp.edit().putBoolean(flagKey, true).apply();
+            }
+        } catch (Throwable ignored) {}
     }
 
     public static synchronized void init(Context ctx, Runnable callback) {
@@ -203,7 +225,10 @@ public final class UltraBridge {
                             frameworkName = service.getFrameworkName();
                             frameworkApi = service.getApiVersion();
                             Log.i(TAG, "LSPosed bound: " + frameworkName + " API " + frameworkApi);
-                            if (rp != null) seedRemoteIfEmpty(rp);
+                            if (rp != null) {
+                                migrateLegacyCutoffIfNeeded(rp, true);
+                                seedRemoteIfEmpty(rp);
+                            }
                         } catch (Throwable t) {
                             Log.w(TAG, "getRemotePreferences err: " + t);
                         }
@@ -250,8 +275,7 @@ public final class UltraBridge {
     private static void seedRemoteIfEmpty(SharedPreferences rp) {
         IO.execute(() -> {
             try {
-                Map<String, ?> existing = rp.getAll();
-                if (existing != null && !existing.isEmpty()) return;
+                if (rp.contains("perf_profile")) return;
                 Map<String, String> defs = buildResetDefaults();
                 SharedPreferences.Editor ed = rp.edit();
                 for (Map.Entry<String, String> e : defs.entrySet()) {
@@ -276,7 +300,7 @@ public final class UltraBridge {
     public static String getFrameworkInfo() {
         if (remotePrefs == null) {
             Context c = appCtx;
-            return c != null ? c.getString(R.string.env_not_active) : "Not Active";
+            return c != null ? LocaleHelper.INSTANCE.wrapContext(c).getString(R.string.env_not_active) : "Not Active";
         }
         String name = (frameworkName == null || frameworkName.isEmpty()) ? "LSPosed" : frameworkName;
         return frameworkApi > 0 ? name + " (API " + frameworkApi + ")" : name;
@@ -286,7 +310,7 @@ public final class UltraBridge {
     public static boolean isRootAvailable() { return rootAvailable; }
 
     public static String getRootLabel() {
-        Context c = appCtx;
+        Context c = appCtx != null ? LocaleHelper.INSTANCE.wrapContext(appCtx) : null;
         if (!rootChecked) return c != null ? c.getString(R.string.env_root_checking) : "Checking...";
         if (!rootAvailable) return c != null ? c.getString(R.string.env_root_unavailable) : "Unavailable";
         if (rootProvider.isEmpty()) {
@@ -366,7 +390,10 @@ public final class UltraBridge {
         return "persist.ugm.native_rt_only".equals(key)
                 || "persist.ugm.sr_enable".equals(key)
                 || "persist.ugm.vaa_enable".equals(key)
-                || "persist.ugm.compat_bypass".equals(key);
+                || "persist.ugm.compat_bypass".equals(key)
+                || "persist.ugm.gpu_downscale".equals(key)
+                || "persist.ugm.gpu_override_enable".equals(key)
+                || "persist.ugm.kpl_skin".equals(key);
     }
 
     public static boolean set(String key, String value) {
@@ -396,6 +423,9 @@ public final class UltraBridge {
             IO.execute(() -> {
                 execSu("setprop " + key + " " + value, 3500L);
                 if (syncWl) {
+                    if ("persist.ugm.kpl_skin".equals(key) && "1".equals(value) && appCtx != null) {
+                        deployKplSkinIfNeededLocked(appCtx);
+                    }
                     execSu("/system/bin/sh " + ENGINE_SCRIPT_PATH + " --sync-whitelists >/dev/null 2>&1 || true", 5000L);
                 }
             });
@@ -436,6 +466,7 @@ public final class UltraBridge {
                 IO.execute(() -> {
                     if (!cmd.isEmpty()) execSu(cmd, 6000L);
                     if (syncWl) {
+                        if (appCtx != null) deployKplSkinIfNeededLocked(appCtx);
                         execSu("/system/bin/sh " + ENGINE_SCRIPT_PATH + " --sync-whitelists >/dev/null 2>&1 || true", 5000L);
                     }
                 });
@@ -460,7 +491,9 @@ public final class UltraBridge {
             env.append("CFG_DDR_BUS_MAX=").append(getBool("persist.ugm.ddr_bus_max", true) ? "1" : "0").append('\n');
             env.append("CFG_UFS_TURBO=").append(getBool("persist.ugm.ufs_turbo", true) ? "1" : "0").append('\n');
             env.append("CFG_GAME_PRIO_BOOST=").append(getBool("persist.ugm.game_prio_boost", true) ? "1" : "0").append('\n');
+            int cutoffC = Math.max(80, Math.min(95, parseInt(get("persist.ugm.thermal_cutoff_c", "90"), 90)));
             env.append("CFG_THERMAL_BYPASS=").append(getBool("persist.ugm.thermal_bypass", true) ? "1" : "0").append('\n');
+            env.append("CFG_THERMAL_CUTOFF_C=").append(cutoffC).append('\n');
             env.append("CFG_RAM_CLEAN_LAUNCH=").append(getBool("persist.ugm.ram_clean_launch", false) ? "1" : "0").append('\n');
             env.append("CFG_GPU_OVERRIDE=").append(getBool("persist.ugm.gpu_override_enable", true) ? "1" : "0").append('\n');
             env.append("CFG_GPU_PRESET=").append(safeToken(get("persist.ugm.gpu_preset", "balanced"))).append('\n');
@@ -504,6 +537,44 @@ public final class UltraBridge {
         return localScript;
     }
 
+    private static void deployKplSkinIfNeededLocked(Context c) {
+        if (c == null || !rootAvailable || !getBool("persist.ugm.kpl_skin", true)) return;
+        try {
+            File sysDir = new File(StrVault.s(StrVault.SYS_KPL_SKIN));
+            File[] sysFiles = sysDir.isDirectory() ? sysDir.listFiles() : null;
+            if (sysFiles != null && sysFiles.length > 0) return;
+
+            String tmpKpl = StrVault.s(StrVault.TMP_KPL_SKIN);
+            if (new File(tmpKpl, "gamecube_custom_theme.json").isFile()) return;
+
+            String[] assetNames = c.getAssets().list("kpl_skin");
+            if (assetNames == null || assetNames.length == 0) return;
+
+            File stageDir = new File(c.getCacheDir(), "kpl_skin_stage");
+            if (!stageDir.exists()) stageDir.mkdirs();
+            byte[] buf = new byte[8192];
+            for (String name : assetNames) {
+                if (name == null || name.isEmpty()) continue;
+                File out = new File(stageDir, name);
+                try (InputStream in = c.getAssets().open("kpl_skin/" + name);
+                     FileOutputStream fos = new FileOutputStream(out)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+            }
+            execSu("mkdir -p " + tmpKpl
+                    + " && cp -rf '" + stageDir.getAbsolutePath() + "/.' " + tmpKpl + "/"
+                    + " && chmod -R 0755 " + tmpKpl, 8000L);
+            File[] staged = stageDir.listFiles();
+            if (staged != null) {
+                for (File f : staged) { try { f.delete(); } catch (Throwable ignored) {} }
+            }
+            try { stageDir.delete(); } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            Log.w(TAG, "deployKplSkinIfNeededLocked skip: " + t);
+        }
+    }
+
     /**
      * Deploys engine script + config + one-shot capability/whitelist sync WITHOUT leaving any daemon running.
      * If a stale daemon is running while outside Ultra Game Mode, stops it cleanly so engine stays OFF.
@@ -518,6 +589,7 @@ public final class UltraBridge {
                     if (rootAvailable) {
                         File localScript = extractEngineScriptLocked(c);
                         writeEngineConfigLocked();
+                        deployKplSkinIfNeededLocked(c);
                         if (isSystemInGameMode(c)) {
                             ok = launchEngineLocked(localScript, false);
                         } else {
@@ -551,6 +623,7 @@ public final class UltraBridge {
                     if (rootAvailable) {
                         File localScript = extractEngineScriptLocked(c);
                         writeEngineConfigLocked();
+                        deployKplSkinIfNeededLocked(c);
                         ok = launchEngineLocked(localScript, false);
                     }
                 }
@@ -594,6 +667,47 @@ public final class UltraBridge {
                         "PID=$(cat " + ENGINE_PID_PATH + " 2>/dev/null); "
                                 + "[ -n \"$PID\" ] && kill -TERM \"$PID\" 2>/dev/null || true",
                         4000L);
+            }
+            final boolean res = ok;
+            if (cb != null) MAIN.post(() -> cb.accept(res));
+        });
+    }
+
+    /**
+     * Full Cleanup / Revert All: removes all persist.* props, global whitelists,
+     * /data/vendor/gaming/*-gpu profiles, /data/local/tmp/ugm_* runtime artifacts,
+     * restores 100% stock hardware state, clears stored preferences, and restarts GameCube/GameWatch.
+     */
+    public static void fullCleanupAndRevertAllAsync(Context ctx, Consumer<Boolean> cb) {
+        final Context c = ctx != null ? ctx.getApplicationContext() : appCtx;
+        IO.execute(() -> {
+            boolean ok = false;
+            try {
+                SharedPreferences lp = localPrefs;
+                if (lp != null) {
+                    lp.edit().clear()
+                            .putBoolean("_mig_v103_cutoff_l", true)
+                            .putBoolean("_mig_v103_cutoff_r", true)
+                            .apply();
+                }
+                SharedPreferences rp = remotePrefs;
+                if (rp != null) {
+                    try {
+                        rp.edit().clear().apply();
+                    } catch (Throwable ignored) {}
+                }
+                ensureRootProbedLocked();
+                if (rootAvailable && c != null) {
+                    File localScript = extractEngineScriptLocked(c);
+                    String restartCmd = StrVault.s(StrVault.CMD_RESTART_ALL);
+                    ok = execSu("sh '" + localScript.getAbsolutePath() + "' --full-cleanup && (" + restartCmd + ")", 15000L);
+                    try { new File(c.getFilesDir(), "ugm_config.env").delete(); } catch (Throwable ignored) {}
+                    try { localScript.delete(); } catch (Throwable ignored) {}
+                } else {
+                    ok = (lp != null || rp != null);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "fullCleanupAndRevertAllAsync err: " + t);
             }
             final boolean res = ok;
             if (cb != null) MAIN.post(() -> cb.accept(res));
@@ -673,7 +787,7 @@ public final class UltraBridge {
                                 + "CT=40; typeset -l tp 2>/dev/null || true; "
                                 + "for tz in " + thermalDir + "/thermal_zone*; do "
                                 + "[ -r \"$tz/type\" ] || continue; read -r tp < \"$tz/type\" 2>/dev/null; "
-                                + "case \"$tp\" in *cpu*|*tsens*|*soc*|*mtktscpu*) t=''; read -r t < \"$tz/temp\" 2>/dev/null; "
+                                + "case \"$tp\" in *cpu*|*tsens*|*soc*|*mtktscpu*|*gpu*|*gpuss*) t=''; read -r t < \"$tz/temp\" 2>/dev/null; "
                                 + "case \"$t\" in ''|*[!0-9]*) continue ;; esac; "
                                 + "[ \"$t\" -gt 1000 ] && c=$((t/1000)) || c=\"$t\"; "
                                 + "[ \"$c\" -lt 130 ] && [ \"$c\" -gt \"$CT\" ] && CT=\"$c\" ;; esac; done; "
@@ -788,7 +902,7 @@ public final class UltraBridge {
         m.put("persist.ugm.bypass_charge", caps.hasBypassCharge ? "1" : "0");
         m.put("persist.ugm.hw_bypass_gamebar", caps.hasDirectDriveNode ? "1" : "0");
         m.put("persist.ugm.hw_bypass_auto_off_exit", "0");
-        m.put("persist.ugm.thermal_cutoff_c", "105");
+        m.put("persist.ugm.thermal_cutoff_c", "90");
         m.put("persist.ugm.theme_mode", "system");
         m.put("persist.ugm.max_touch_rate", caps.hasTouchBoost ? "1" : "0");
         m.put("persist.ugm.shock_4d", caps.has4DShock ? "1" : "0");

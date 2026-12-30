@@ -20,7 +20,7 @@ UGM_EXPORT const char UGM_AUTHOR_HANDLE[] =
     "Rakibul Islam Rifat (Black Rose)";
 
 UGM_EXPORT const char UGM_BUILD_WATERMARK[] =
-    "BlackRose::RakibulIslamRifat::UltraGameModePlus::v10.1-Ultimate";
+    "BlackRose::RakibulIslamRifat::UltraGameModePlus::v10.4-Ultimate";
 
 /* Obfuscated expected release certificate SHA-256 (key = 0x5A ^ idx) */
 static const uint8_t ENC_SIG_HASH[64] = {
@@ -42,7 +42,7 @@ static const uint8_t ENC_SIG_HASH[64] = {
     0x61 ^ 0x66, 0x31 ^ 0x67, 0x62 ^ 0x64, 0x00
 };
 /* Note: 64 hex chars decoded explicitly below */
-static const char RAW_HEX_XOR[64] = {
+static volatile const char RAW_HEX_XOR[64] = {
     (char)('6' ^ 0x5A), (char)('5' ^ 0x5B), (char)('c' ^ 0x58), (char)('2' ^ 0x59),
     (char)('5' ^ 0x5E), (char)('5' ^ 0x5F), (char)('0' ^ 0x5C), (char)('3' ^ 0x5D),
     (char)('c' ^ 0x52), (char)('8' ^ 0x53), (char)('9' ^ 0x50), (char)('c' ^ 0x51),

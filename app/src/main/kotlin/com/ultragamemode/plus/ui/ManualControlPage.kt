@@ -58,6 +58,7 @@ fun ManualControlPage(
     val isDark = LocalIsDark.current
     val hw by HardwareTuner.hwState.collectAsState()
     val manualActive by HardwareTuner.manualActive.collectAsState()
+    val activeSpec by HardwareTuner.activeManualSpec.collectAsState()
     val thermalBypass by HardwareTuner.thermalBypassActive.collectAsState()
     val cutoffTripped by HardwareTuner.thermalCutoffTripped.collectAsState()
 
@@ -70,20 +71,54 @@ fun ManualControlPage(
     var gpuForceOn by remember { mutableStateOf(false) }
     var cpusetPreset by remember { mutableStateOf("stock") }
     var seeded by remember { mutableStateOf(false) }
+    var prevManualActive by remember { mutableStateOf(manualActive) }
 
-    LaunchedEffect(hw.clusters, hw.gpu.available) {
-        if (!seeded && hw.clusters.isNotEmpty()) {
-            for (c in hw.clusters) {
-                selMin[c.policyName] = c.curMinKhz
-                selMax[c.policyName] = c.curMaxKhz
-                selGov[c.policyName] = c.governor
+    val resetSelectionsToHardwareStock = {
+        for (c in hw.clusters) {
+            selMin[c.policyName] = c.infoMinKhz
+            selMax[c.policyName] = c.infoMaxKhz
+            selGov[c.policyName] = when {
+                c.governor != "performance" && c.governor.isNotBlank() -> c.governor
+                c.availGovernors.contains("walt") -> "walt"
+                c.availGovernors.contains("schedutil") -> "schedutil"
+                else -> c.availGovernors.firstOrNull { it != "performance" } ?: "schedutil"
             }
-            if (hw.gpu.available) {
-                gpuMinMhz = hw.gpu.minMhz.takeIf { it > 0 } ?: hw.gpu.hwMinMhz
-                gpuMaxMhz = hw.gpu.maxMhz.takeIf { it > 0 } ?: hw.gpu.hwMaxMhz
-                gpuForceOn = hw.gpu.forceOn
+        }
+        if (hw.gpu.available) {
+            gpuMinMhz = hw.gpu.hwMinMhz
+            gpuMaxMhz = hw.gpu.hwMaxMhz
+            gpuForceOn = false
+        }
+        cpusetPreset = "stock"
+    }
+
+    // Seed default MIN/MAX strictly from hardware cpuinfo_min_freq / cpuinfo_max_freq (or active manual spec),
+    // NEVER from live scaling_min_freq which Vivo touch-boost spikes to 1920-2630 MHz during scroll!
+    // Also react automatically when manual tuning is stopped externally (Dashboard "Stop All" or notification action).
+    LaunchedEffect(hw.clusters, hw.gpu.available, activeSpec, manualActive) {
+        if (hw.clusters.isNotEmpty()) {
+            val spec = activeSpec
+            val stoppedExternally = prevManualActive && !manualActive && spec == null
+            prevManualActive = manualActive
+            if (!seeded || spec != null || stoppedExternally) {
+                if (spec != null) {
+                    for (c in hw.clusters) {
+                        val target = spec.clusters.firstOrNull { it.policyName == c.policyName }
+                        selMin[c.policyName] = target?.minKhz ?: c.infoMinKhz
+                        selMax[c.policyName] = target?.maxKhz ?: c.infoMaxKhz
+                        selGov[c.policyName] = target?.governor ?: c.governor
+                    }
+                    if (hw.gpu.available) {
+                        gpuMinMhz = spec.gpuMinMhz.takeIf { it > 0 } ?: hw.gpu.hwMinMhz
+                        gpuMaxMhz = spec.gpuMaxMhz.takeIf { it > 0 } ?: hw.gpu.hwMaxMhz
+                        gpuForceOn = spec.gpuForceOn
+                    }
+                    cpusetPreset = spec.cpusetPreset
+                } else {
+                    resetSelectionsToHardwareStock()
+                }
+                seeded = true
             }
-            seeded = true
         }
     }
 
@@ -94,7 +129,7 @@ fun ManualControlPage(
     val showBackupDialog = remember { mutableStateOf(false) }
     var backupSummaryText by remember { mutableStateOf("") }
 
-    val cutoffC = state.getInt("persist.ugm.thermal_cutoff_c", 105).coerceIn(85, 105)
+    val cutoffC = state.getInt("persist.ugm.thermal_cutoff_c", 90).coerceIn(80, 95)
 
     UltraScreen(
         title = stringResource(R.string.cg_title),
@@ -124,8 +159,8 @@ fun ManualControlPage(
                 UltraSliderRow(
                     state = state,
                     key = "persist.ugm.thermal_cutoff_c",
-                    defaultValue = 105f,
-                    valueRange = 85f..105f,
+                    defaultValue = 90f,
+                    valueRange = 80f..95f,
                     title = stringResource(R.string.thermal_cutoff_title),
                     summary = stringResource(R.string.thermal_cutoff_summary),
                     valueFormatter = { "${it.toInt()}°C" },
@@ -204,7 +239,10 @@ fun ManualControlPage(
                             label = stringResource(R.string.action_restore),
                             accent = UltraPalette.accent(isDark),
                             modifier = Modifier.weight(1f),
-                            onClick = { state.restoreOriginalHwSnapshot() }
+                            onClick = {
+                                resetSelectionsToHardwareStock()
+                                state.restoreOriginalHwSnapshot()
+                            }
                         )
                         SmallPillButton(
                             label = stringResource(R.string.action_view),
@@ -245,9 +283,9 @@ fun ManualControlPage(
             }
             items(hw.clusters.size, key = { "cluster_${hw.clusters[it].policyName}" }) { idx ->
                 val c: CpuClusterInfo = hw.clusters[idx]
-                val curMin = selMin[c.policyName] ?: c.curMinKhz
-                val curMax = selMax[c.policyName] ?: c.curMaxKhz
-                val curGov = selGov[c.policyName] ?: c.governor
+                val curMin = selMin[c.policyName] ?: c.infoMinKhz
+                val curMax = selMax[c.policyName] ?: c.infoMaxKhz
+                val curGov = selGov[c.policyName] ?: (if (c.governor == "performance") "walt" else c.governor)
                 val minPickerTitle = stringResource(R.string.picker_min_freq_fmt, c.label)
                 val maxPickerTitle = stringResource(R.string.picker_max_freq_fmt, c.label)
                 val govPickerTitle = stringResource(R.string.picker_gov_fmt, c.label)
@@ -529,9 +567,9 @@ fun ManualControlPage(
                         val targets = hw.clusters.map { c ->
                             ManualClusterTarget(
                                 policyName = c.policyName,
-                                minKhz = selMin[c.policyName] ?: c.curMinKhz,
-                                maxKhz = selMax[c.policyName] ?: c.curMaxKhz,
-                                governor = selGov[c.policyName] ?: c.governor
+                                minKhz = selMin[c.policyName] ?: c.infoMinKhz,
+                                maxKhz = selMax[c.policyName] ?: c.infoMaxKhz,
+                                governor = selGov[c.policyName] ?: (if (c.governor == "performance") "walt" else c.governor)
                             )
                         }
                         state.applyManualTuning(
@@ -557,7 +595,10 @@ fun ManualControlPage(
                     )
                 }
                 LiquidGlassButton(
-                    onClick = { state.stopAllAndRestoreStock() },
+                    onClick = {
+                        resetSelectionsToHardwareStock()
+                        state.stopAllAndRestoreStock()
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(

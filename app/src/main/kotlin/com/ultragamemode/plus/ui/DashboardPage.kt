@@ -61,8 +61,9 @@ fun DashboardPage(
     val hudRunning by OverlayHudService.running.collectAsState()
     var showWatts by rememberSaveable { mutableStateOf(true) }
 
+    val engineThermalTripped = snap.daemonRunning && (snap.state == "THERMAL_GUARD" || snap.thermalState == "cutoff")
     val isGameBoosted = snap.daemonRunning && (snap.state == "OVERDRIVE" || snap.state == "MONSTER_PLUS")
-    val anyActiveTuning = manualActive || thermalBypass || hzLock > 0 || isGameBoosted
+    val anyActiveTuning = manualActive || thermalBypass || hzLock > 0 || isGameBoosted || engineThermalTripped
     val maxSupportedHz = hw.supportedDisplayModes.maxOfOrNull { it.hz } ?: 144
 
     UltraScreen(
@@ -107,13 +108,14 @@ fun DashboardPage(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val standbyColor = if (isDark) Color(0xFFB4B4BE) else Color(0xFF52525B)
                         val (stateLabel, stateColor) = when {
-                            cutoffTripped -> stringResource(R.string.pill_thermal_guard) to UltraPalette.warn(isDark)
-                            manualActive -> stringResource(R.string.pill_manual) to UltraPalette.overdrive(isDark)
+                            cutoffTripped || engineThermalTripped -> stringResource(R.string.pill_thermal_guard) to UltraPalette.warn(isDark)
+                            manualActive || (snap.daemonRunning && snap.state == "MANUAL") -> stringResource(R.string.pill_manual) to UltraPalette.overdrive(isDark)
                             snap.daemonRunning && snap.state == "OVERDRIVE" -> stringResource(R.string.pill_overdrive) to UltraPalette.overdrive(isDark)
                             snap.daemonRunning && snap.state == "MONSTER_PLUS" -> stringResource(R.string.pill_monster_plus) to UltraPalette.accent(isDark)
                             snap.daemonRunning && snap.state == "BATTERY_LOW" -> stringResource(R.string.pill_battery) to UltraPalette.good(isDark)
-                            else -> stringResource(R.string.pill_standby) to UltraPalette.summary(isDark)
+                            else -> stringResource(R.string.pill_standby) to standbyColor
                         }
                         StatusPill(label = stateLabel, color = stateColor)
                     }
@@ -177,7 +179,7 @@ fun DashboardPage(
                             value = if (hw.ramTotalGb > 0f) {
                                 String.format(Locale.US, "%.1f GB", hw.ramUsedGb)
                             } else "--",
-                            sub = if (hw.ramTotalGb > 0f) String.format(Locale.US, "/ %.0f GB", hw.ramTotalGb) else null,
+                            sub = if (hw.ramTotalGb > 0f) String.format(Locale.US, "of %.0f GB", hw.ramTotalGb) else null,
                             highlight = false,
                             modifier = Modifier.weight(1f)
                         )
@@ -200,7 +202,7 @@ fun DashboardPage(
                         ) {
                             val line = hw.clusters.joinToString("  ·  ") { c ->
                                 val short = c.label.substringBefore(" ")
-                                "$short ${c.curMhz}MHz"
+                                "$short\u00A0${c.curMhz}\u00A0MHz"
                             }
                             Text(
                                 text = line,
@@ -238,7 +240,7 @@ fun DashboardPage(
                                     if (manualActive) add(manualTag)
                                     if (thermalBypass) add(thermalOffTag)
                                     if (hzLock > 0) add(hzLockTag)
-                                    if (isGameBoosted) add(snap.state)
+                                    if (isGameBoosted || engineThermalTripped) add(snap.state)
                                 }
                                 Text(
                                     text = parts.joinToString(" · "),

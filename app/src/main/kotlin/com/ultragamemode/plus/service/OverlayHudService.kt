@@ -32,6 +32,7 @@ import com.ultragamemode.plus.core.ActivityLog
 import com.ultragamemode.plus.core.BypassController
 import com.ultragamemode.plus.core.FpsSessionRecord
 import com.ultragamemode.plus.core.HardwareTuner
+import com.ultragamemode.plus.core.LocaleHelper
 import com.ultragamemode.plus.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,13 +71,19 @@ class OverlayHudService : Service() {
     private var hudMode: String = "gaming"
     private var hudAlpha: Float = 0.82f
 
-    // FPS Session recording state
+    // FPS Session recording state (synchronized via recLock across Main & IO threads)
+    private val recLock = Any()
+    @Volatile
     private var recording = false
     private var recStartMs = 0L
     private val fpsSamples = mutableListOf<Int>()
     private var peakCpuC = 0f
     private var peakBattC = 0f
     private var lastTapMs = 0L
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -212,12 +219,19 @@ class OverlayHudService : Service() {
     }
 
     private fun toggleRecording() {
-        if (!recording) {
-            recording = true
-            recStartMs = System.currentTimeMillis()
-            fpsSamples.clear()
-            peakCpuC = 0f
-            peakBattC = 0f
+        val started = synchronized(recLock) {
+            if (!recording) {
+                recording = true
+                recStartMs = System.currentTimeMillis()
+                fpsSamples.clear()
+                peakCpuC = 0f
+                peakBattC = 0f
+                true
+            } else {
+                false
+            }
+        }
+        if (started) {
             _isRecording.value = true
             ActivityLog.add("FPS", "Started FPS session recording (double-tap HUD to stop)")
         } else {
@@ -226,31 +240,40 @@ class OverlayHudService : Service() {
     }
 
     private fun finalizeRecordingIfActive() {
-        if (!recording) return
-        recording = false
-        _isRecording.value = false
-        val durSec = ((System.currentTimeMillis() - recStartMs) / 1000L).toInt().coerceAtLeast(1)
-        val samples = fpsSamples.filter { it > 0 }
-        if (samples.isNotEmpty()) {
-            val sorted = samples.sorted()
-            val avg = samples.average().toFloat()
-            val low1Idx = (sorted.size * 0.01).toInt().coerceIn(0, sorted.lastIndex)
-            val low1 = sorted.take((low1Idx + 1).coerceAtLeast(1)).average().toFloat()
-            val rec = FpsSessionRecord(
-                id = System.currentTimeMillis(),
-                startedAt = recStartMs,
-                durationSec = durSec,
-                avgFps = avg,
-                low1PctFps = low1,
-                minFps = sorted.first(),
-                maxFps = sorted.last(),
-                peakCpuC = peakCpuC,
-                peakBattC = peakBattC,
-                sampleCount = samples.size
-            )
-            HardwareTuner.saveFpsSession(applicationContext, rec)
+        var recToSave: FpsSessionRecord? = null
+        var hadEmptySession = false
+        synchronized(recLock) {
+            if (!recording) return
+            recording = false
+            val durSec = ((System.currentTimeMillis() - recStartMs) / 1000L).toInt().coerceAtLeast(1)
+            val samples = fpsSamples.filter { it > 0 }
+            fpsSamples.clear()
+            if (samples.isNotEmpty()) {
+                val sorted = samples.sorted()
+                val avg = samples.average().toFloat()
+                val low1Idx = (sorted.size * 0.01).toInt().coerceIn(0, sorted.lastIndex)
+                val low1 = sorted.take((low1Idx + 1).coerceAtLeast(1)).average().toFloat()
+                recToSave = FpsSessionRecord(
+                    id = System.currentTimeMillis(),
+                    startedAt = recStartMs,
+                    durationSec = durSec,
+                    avgFps = avg,
+                    low1PctFps = low1,
+                    minFps = sorted.first(),
+                    maxFps = sorted.last(),
+                    peakCpuC = peakCpuC,
+                    peakBattC = peakBattC,
+                    sampleCount = samples.size
+                )
+            } else {
+                hadEmptySession = true
+            }
         }
-        fpsSamples.clear()
+        _isRecording.value = false
+        recToSave?.let { HardwareTuner.saveFpsSession(applicationContext, it) }
+        if (hadEmptySession) {
+            ActivityLog.add("FPS", "Stopped FPS recording (0 active 3D game frames sampled)")
+        }
     }
 
     private suspend fun updateLoop() {
@@ -259,23 +282,26 @@ class OverlayHudService : Service() {
             val fps = HardwareTuner.sampleSurfaceFlingerFps()
             val pwr = BypassController.telemetry.value
 
-            val displayFps = if (fps > 0) fps else hw.activeDisplayHz
+            val fpsLabel = if (fps > 0) "$fps FPS" else "-- FPS"
             val topCpuMhz = hw.clusters.maxOfOrNull { it.curMhz } ?: 0
             val cpuC = hw.cpuTempC
             val battC = pwr.tempC.toFloat()
 
-            if (recording) {
-                if (fps > 0) fpsSamples += fps
-                if (cpuC > peakCpuC) peakCpuC = cpuC
-                if (battC > peakBattC) peakBattC = battC
+            val isRec = synchronized(recLock) {
+                if (recording) {
+                    if (fps > 0) fpsSamples += fps
+                    if (cpuC > peakCpuC) peakCpuC = cpuC
+                    if (battC > peakBattC) peakBattC = battC
+                }
+                recording
             }
 
-            val recTag = if (recording) " ●REC" else ""
+            val recTag = if (isRec) " ●REC" else ""
             val bpTag = if (pwr.bypassEnabled) " ⚡DD" else ""
             val topText = when (hudMode) {
-                "fps" -> "$displayFps FPS$recTag"
-                "compact" -> String.format(Locale.US, "%d FPS • %.0f°C • %.1fW%s%s", displayFps, cpuC, pwr.batteryWatts, bpTag, recTag)
-                else -> String.format(Locale.US, "%d FPS • %dHz • %.1fW%s%s", displayFps, hw.activeDisplayHz, pwr.batteryWatts, bpTag, recTag)
+                "fps" -> "$fpsLabel$recTag"
+                "compact" -> String.format(Locale.US, "%s • %.0f°C • %.1fW%s%s", fpsLabel, cpuC, pwr.batteryWatts, bpTag, recTag)
+                else -> String.format(Locale.US, "%s • %dHz • %.1fW%s%s", fpsLabel, hw.activeDisplayHz, pwr.batteryWatts, bpTag, recTag)
             }
             val subText = when (hudMode) {
                 "compact" -> String.format(Locale.US, "CPU %dMHz • GPU %dMHz (%d%%)", topCpuMhz, hw.gpu.curMhz, hw.gpu.loadPct)
@@ -290,7 +316,7 @@ class OverlayHudService : Service() {
                 titleLine?.text = topText
                 titleLine?.setTextColor(
                     when {
-                        recording -> Color.parseColor("#F87171")
+                        isRec -> Color.parseColor("#F87171")
                         cpuC >= 90f -> Color.parseColor("#FB923C")
                         else -> Color.parseColor("#34D399")
                     }
@@ -368,17 +394,21 @@ class OverlayHudService : Service() {
         val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
         fun start(context: Context, mode: String, alpha: Float = 0.82f) {
-            val intent = Intent(context.applicationContext, OverlayHudService::class.java).apply {
-                putExtra(EXTRA_MODE, mode)
-                putExtra(EXTRA_ALPHA, alpha)
+            runCatching {
+                val intent = Intent(context.applicationContext, OverlayHudService::class.java).apply {
+                    putExtra(EXTRA_MODE, mode)
+                    putExtra(EXTRA_ALPHA, alpha)
+                }
+                ContextCompat.startForegroundService(context.applicationContext, intent)
             }
-            ContextCompat.startForegroundService(context.applicationContext, intent)
         }
 
         fun stop(context: Context) {
-            context.applicationContext.stopService(
-                Intent(context.applicationContext, OverlayHudService::class.java)
-            )
+            runCatching {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, OverlayHudService::class.java)
+                )
+            }
         }
     }
 }

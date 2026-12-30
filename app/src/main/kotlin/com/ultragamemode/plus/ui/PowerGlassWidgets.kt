@@ -112,7 +112,8 @@ fun DirectToggleRow(
             onCheckedChange = { if (enabled) onCheckedChange(it) },
             surfaceColor = UltraPalette.cardBg(isDark),
             isDark = isDark,
-            accentColor = accent
+            accentColor = accent,
+            enabled = enabled
         )
     }
 }
@@ -129,6 +130,7 @@ fun DirectSegmentedRow(
     summary: String? = null,
     accentOverride: Color? = null,
     onSelected: (String) -> Unit,
+    enabled: Boolean = true,
     showDivider: Boolean = true
 ) {
     val isDark = LocalIsDark.current
@@ -137,6 +139,7 @@ fun DirectSegmentedRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
             .padding(horizontal = 18.dp, vertical = 13.dp)
     ) {
         Text(
@@ -170,7 +173,7 @@ fun DirectSegmentedRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (sel) accent else Color.Transparent)
-                        .clickable { onSelected(v) }
+                        .then(if (enabled) Modifier.clickable { onSelected(v) } else Modifier)
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -347,6 +350,7 @@ fun DirectDriveHeroCard(
                         color = statusColor,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp,
                         maxLines = 1
                     )
                 }
@@ -397,7 +401,7 @@ fun DirectDriveHeroCard(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = String.format(Locale.US, "%+.0f mA", telemetry.currentMa),
+                        text = String.format(Locale.US, "%+.0f mA", telemetry.displayCurrentMa),
                         color = statusColor,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -405,11 +409,12 @@ fun DirectDriveHeroCard(
                         maxLines = 1
                     )
                     Text(
-                        text = stringResource(R.string.hero_node_status_fmt, telemetry.disableChargeRaw, telemetry.batteryStatus),
+                        text = stringResource(R.string.hero_node_status_fmt, telemetry.activeNodeRaw, telemetry.batteryStatus),
                         color = Color.White.copy(alpha = 0.66f),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -497,7 +502,9 @@ fun PowerWaveformCard(
                     text = stringResource(R.string.waveform_subtitle),
                     color = UltraPalette.summary(isDark),
                     fontSize = 11.5.sp,
-                    maxLines = 1
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(
@@ -536,65 +543,92 @@ fun PowerWaveformCard(
         val lineColor = if (samples.lastOrNull()?.bypassOn == true) emerald else accent
         val gridColor = UltraPalette.divider(isDark)
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(128.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (isDark) Color(0xFF0E0E11) else Color(0xFFF3F4F8))
-                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
-                for (i in 0..3) {
-                    val y = h * (i / 3f)
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), 1f, pathEffect = if (i in 1..2) dash else null)
-                }
-                val floorThreshold = if (showWatts) 0.8f else 150f
-                val floorY = h - (floorThreshold / maxVal).coerceIn(0f, 1f) * h
-                drawRect(
-                    color = emerald.copy(alpha = 0.09f),
-                    topLeft = Offset(0f, floorY),
-                    size = androidx.compose.ui.geometry.Size(w, h - floorY)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showWatts) stringResource(R.string.waveform_max_w_fmt, maxVal) else stringResource(R.string.waveform_max_ma_fmt, maxVal),
+                    color = UltraPalette.summary(isDark),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1
                 )
-                if (values.size >= 2) {
-                    val stepX = w / (values.size - 1).coerceAtLeast(1)
-                    val strokePath = Path()
-                    val fillPath = Path()
-                    values.forEachIndexed { idx, v ->
-                        val x = idx * stepX
-                        val y = h - (v / maxVal).coerceIn(0f, 1f) * h
-                        if (idx == 0) {
-                            strokePath.moveTo(x, y)
-                            fillPath.moveTo(x, h)
-                            fillPath.lineTo(x, y)
-                        } else {
-                            strokePath.lineTo(x, y)
-                            fillPath.lineTo(x, y)
-                        }
-                    }
-                    fillPath.lineTo((values.size - 1) * stepX, h)
-                    fillPath.close()
-                    drawPath(fillPath, Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f), Color.Transparent)))
-                    drawPath(strokePath, lineColor, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(emerald)
+                    )
+                    Text(
+                        text = stringResource(R.string.waveform_bypass_zone),
+                        color = emerald.copy(alpha = 0.92f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
-            Text(
-                text = if (showWatts) stringResource(R.string.waveform_max_w_fmt, maxVal) else stringResource(R.string.waveform_max_ma_fmt, maxVal),
-                color = UltraPalette.summary(isDark),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.align(Alignment.TopStart)
-            )
-            Text(
-                text = stringResource(R.string.waveform_bypass_zone),
-                color = emerald.copy(alpha = 0.85f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.align(Alignment.BottomEnd)
-            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val topPad = 4.dp.toPx()
+                    val botPad = 3.dp.toPx()
+                    val plotH = (h - topPad - botPad).coerceAtLeast(1f)
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
+                    for (i in 0..3) {
+                        val y = topPad + plotH * (i / 3f)
+                        drawLine(gridColor, Offset(0f, y), Offset(w, y), 1f, pathEffect = if (i in 1..2) dash else null)
+                    }
+                    val floorThreshold = if (showWatts) 0.8f else 150f
+                    val floorY = topPad + plotH - (floorThreshold / maxVal).coerceIn(0f, 1f) * plotH
+                    drawRect(
+                        color = emerald.copy(alpha = 0.10f),
+                        topLeft = Offset(0f, floorY),
+                        size = androidx.compose.ui.geometry.Size(w, h - floorY)
+                    )
+                    if (values.size >= 2) {
+                        val stepX = w / (values.size - 1).coerceAtLeast(1)
+                        val strokePath = Path()
+                        val fillPath = Path()
+                        values.forEachIndexed { idx, v ->
+                            val x = idx * stepX
+                            val y = topPad + plotH - (v / maxVal).coerceIn(0f, 1f) * plotH
+                            if (idx == 0) {
+                                strokePath.moveTo(x, y)
+                                fillPath.moveTo(x, h)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                strokePath.lineTo(x, y)
+                                fillPath.lineTo(x, y)
+                            }
+                        }
+                        fillPath.lineTo((values.size - 1) * stepX, h)
+                        fillPath.close()
+                        drawPath(fillPath, Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f), Color.Transparent)))
+                        drawPath(strokePath, lineColor, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
+                }
+            }
         }
     }
 }

@@ -41,7 +41,9 @@ data class PowerTelemetry(
     val initialized: Boolean = false,
     val hasRoot: Boolean = false,
     val nodePresent: Boolean = false,
+    val bypassFlagRaw: String = "--",
     val disableChargeRaw: String = "--",
+    val activeNodeLabel: String = "cms",
     val usbOnlineRaw: String = "--",
     val currentNowUa: Long = 0L,
     val voltageNowUv: Long = 0L,
@@ -53,7 +55,14 @@ data class PowerTelemetry(
     val timestampMs: Long = 0L
 ) {
     val bypassEnabled: Boolean
-        get() = disableChargeRaw == "1"
+        get() = bypassFlagRaw == "1" || disableChargeRaw == "1"
+
+    val activeNodeRaw: String
+        get() = when {
+            bypassFlagRaw == "1" || disableChargeRaw == "1" -> "1"
+            bypassFlagRaw != "--" && bypassFlagRaw.isNotEmpty() -> bypassFlagRaw
+            else -> disableChargeRaw
+        }
 
     val usbOnline: Boolean
         get() = usbOnlineRaw == "1"
@@ -63,6 +72,15 @@ data class PowerTelemetry(
 
     val absCurrentMa: Double
         get() = abs(currentMa)
+
+    /** Sign-normalized current (+charging, -discharging) across Vivo discharge-positive fuel gauges. */
+    val displayCurrentMa: Double
+        get() = when {
+            absCurrentMa < 1.0 -> 0.0
+            !usbOnline || batteryStatus.equals("Discharging", ignoreCase = true) -> -absCurrentMa
+            batteryStatus.equals("Charging", ignoreCase = true) && !bypassEnabled -> absCurrentMa
+            else -> currentMa
+        }
 
     val voltageV: Double
         get() = when {
@@ -150,6 +168,7 @@ sealed interface ToggleResult {
     data object NodeMissing : ToggleResult
     data object RefusedUnplugged : ToggleResult
     data class RefusedLowBattery(val capacity: Int) : ToggleResult
+    data class RefusedOverheat(val tempC: Double) : ToggleResult
     data class WriteFailed(val detail: String) : ToggleResult
     data object TamperBlocked : ToggleResult
 }

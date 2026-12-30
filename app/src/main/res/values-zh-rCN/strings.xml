@@ -43,7 +43,7 @@
     <string name="sec_status_verified">APK 签名校验通过 (SHA-256)</string>
     <string name="sec_status_tampered">完整性校验未通过</string>
     <string name="toast_blocked_tamper">已拦截：APK 签名完整性校验失败</string>
-    <string name="dash_subtitle">v10.2 终极版 · 实时仪表盘</string>
+    <string name="dash_subtitle">v10.4 终极版 · 实时仪表盘</string>
     <string name="pill_thermal_guard">过热保护</string>
     <string name="pill_manual">手动调校</string>
     <string name="pill_overdrive">极限超频</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">采样间隔</string>
     <string name="dlg_touch_swipe_here">在此处快速画圈滑动</string>
     <string name="settings_title">设置</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.2 终极版</string>
+    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 终极版</string>
     <string name="sec_hud_fps">悬浮监视窗与帧率录制</string>
     <string name="hud_mode_off">关闭</string>
     <string name="hud_mode_fps">仅帧率</string>
@@ -334,6 +334,12 @@
     <string name="import_backup_summary">从已导出的 JSON 备份文件实时恢复所有设置</string>
     <string name="reset_all_title">停止全部调校并恢复默认设置</string>
     <string name="reset_all_summary">立即停止所有运行时超频调校，恢复原厂频率/温控/刷新率并重置为硬件校准默认值</string>
+    <string name="full_cleanup_title">彻底清理并还原全部持久化改动</string>
+    <string name="full_cleanup_summary">清除所有 persist.* 属性、全局画质白名单、/data/vendor/gaming/*-gpu 配置与临时文件，彻底还原纯净系统</string>
+    <string name="full_cleanup_dlg_title">确认彻底清理并还原？</string>
+    <string name="full_cleanup_dlg_body">该操作将停止所有性能引擎并恢复 100% 原厂频率/温控/刷新率/旁路供电，同时彻底删除所有 persist.* 属性、全局 VAA/VSR/XPQ 白名单及 /data/vendor/gaming/*-gpu 与 /data/local/tmp/ugm_* 文件。</string>
+    <string name="full_cleanup_confirm_btn">彻底清理还原</string>
+    <string name="toast_full_cleanup_done">彻底清理完成 • 已移除全部持久化属性、白名单与 GPU 配置</string>
     <string name="sec_about_credits">关于与作者致谢</string>
     <string name="about_author_label">开发者 · %1$s</string>
     <string name="about_credits_detail">由 Rakibul Islam Rifat (Black Rose) 专为 iQOO 与 Vivo OriginOS 打造 · 硬件级直驱旁路供电 · 独显 Q 芯片视效引擎 · 全套 CPU/GPU、高刷与触控调校套件</string>

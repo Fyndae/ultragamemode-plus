@@ -13,11 +13,13 @@ import android.provider.Settings;
 import android.widget.Toast;
 
 import com.ultragamemode.plus.DeviceCapabilities;
+import com.ultragamemode.plus.EngineTriggerReceiver;
 import com.ultragamemode.plus.UltraConf;
 import com.ultragamemode.plus.security.IntegrityGuard;
 import com.ultragamemode.plus.security.StrVault;
 
 import java.lang.reflect.Method;
+import java.util.UUID;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -35,6 +37,7 @@ public final class BypassChargeHook {
     public static final String ACTION_HW_BYPASS = StrVault.s(StrVault.ACTION_HW_BYPASS);
     public static final String GLOBAL_HW_BYPASS_ACTIVE = "ugm_hw_bypass_active";
     private static final int MIN_SAFE_BATTERY_PCT = 25;
+    private static final int MAX_SAFE_BATT_TEMP_TENTHS_C = 460;
 
     private BypassChargeHook() {}
 
@@ -109,6 +112,11 @@ public final class BypassChargeHook {
                         publishGameBarIcon(cl, ctx, false);
                         return null;
                     }
+                    if (batt.tempTenthsC >= MAX_SAFE_BATT_TEMP_TENTHS_C) {
+                        showMainToast(ctx, "Direct Drive refused: Battery temperature (" + (batt.tempTenthsC / 10f) + "°C) ≥ 46.0°C");
+                        publishGameBarIcon(cl, ctx, false);
+                        return null;
+                    }
                     publishGameBarIcon(cl, ctx, true);
                     sendHwBypassBroadcast(ctx, true, "gamebar");
                     HookResolver.log("GameBar Direct Charge -> Hardware Direct Drive ON (batt=" + batt.level + "%)");
@@ -126,9 +134,14 @@ public final class BypassChargeHook {
             if (!hwGamebarRoutingOn()) return chain.proceed();
             boolean isOpen = Boolean.TRUE.equals(chain.getArg(0));
             Context ctx = HookResolver.resolveAssistantCtx(cl, (Context) HookResolver.getField(chain.getThisObject(), "a"));
-            if (!isOpen && !autoOffOnExit()) {
-                // Keep hardware bypass managed by our 5s BypassGuardService unless user opted into auto-off on game exit
-                return null;
+            if (!isOpen) {
+                if (!autoOffOnExit()) {
+                    // Keep hardware bypass managed by our 250ms BypassGuardService unless user opted into auto-off on game exit
+                    return null;
+                }
+                if (ctx == null || !isGlobalBypassMarkedActive(ctx)) {
+                    return null;
+                }
             }
             if (ctx != null) {
                 publishGameBarIcon(cl, ctx, isOpen);
@@ -141,8 +154,13 @@ public final class BypassChargeHook {
             if (!hwGamebarRoutingOn()) return chain.proceed();
             boolean isOpen = Boolean.TRUE.equals(chain.getArg(0));
             Context ctx = HookResolver.resolveAssistantCtx(cl, (Context) HookResolver.getField(chain.getThisObject(), "a"));
-            if (!isOpen && !autoOffOnExit()) {
-                return null;
+            if (!isOpen) {
+                if (!autoOffOnExit()) {
+                    return null;
+                }
+                if (ctx == null || !isGlobalBypassMarkedActive(ctx)) {
+                    return null;
+                }
             }
             if (ctx != null) {
                 publishGameBarIcon(cl, ctx, isOpen);
@@ -168,12 +186,22 @@ public final class BypassChargeHook {
         HookResolver.log("BypassChargeHook active on DirectChargeController (" + dcName + ").");
     }
 
+    private static boolean isGlobalBypassMarkedActive(Context ctx) {
+        try {
+            return Settings.Global.getInt(ctx.getContentResolver(), GLOBAL_HW_BYPASS_ACTIVE, 0) == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static final class BatterySnapshot {
         final boolean plugged;
         final int level;
-        BatterySnapshot(boolean plugged, int level) {
+        final int tempTenthsC;
+        BatterySnapshot(boolean plugged, int level, int tempTenthsC) {
             this.plugged = plugged;
             this.level = level;
+            this.tempTenthsC = tempTenthsC;
         }
     }
 
@@ -184,14 +212,15 @@ public final class BypassChargeHook {
                 int pluggedInt = bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
                 int lvl = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                int temp10 = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 320);
                 int pct = (lvl >= 0 && scale > 0) ? Math.round((lvl * 100f) / scale) : -1;
                 boolean isWiredOrAc = pluggedInt > 0 && pluggedInt != BatteryManager.BATTERY_PLUGGED_WIRELESS;
-                return new BatterySnapshot(isWiredOrAc, pct);
+                return new BatterySnapshot(isWiredOrAc, pct, temp10);
             }
         } catch (Throwable ignored) {}
         boolean f = Boolean.TRUE.equals(HookResolver.getField(controller, "f"));
         int g = HookResolver.getIntField(controller, -1, "g");
-        return new BatterySnapshot(f, g);
+        return new BatterySnapshot(f, g, 320);
     }
 
     private static void publishGameBarIcon(ClassLoader cl, Context ctx, boolean on) {
@@ -239,6 +268,11 @@ public final class BypassChargeHook {
                     StrVault.s(StrVault.PKG_SELF), StrVault.s(StrVault.CLS_TRIGGER_RECEIVER)));
             intent.putExtra("enable", enable);
             intent.putExtra("source", source);
+            try {
+                String tok = UUID.randomUUID().toString();
+                Settings.Global.putString(ctx.getContentResolver(), EngineTriggerReceiver.GLOBAL_IPC_TOKEN_KEY, tok);
+                intent.putExtra(EngineTriggerReceiver.EXTRA_IPC_TOKEN, tok);
+            } catch (Throwable ignored) {}
             intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND);
             ctx.sendBroadcast(intent);
         } catch (Throwable t) {

@@ -1,6 +1,6 @@
 # Ultra Game Mode+ Ultimate
 
-[![Version](https://img.shields.io/badge/Version-v10.2--Ultimate-blue?style=flat-square)](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate)
+[![Version](https://img.shields.io/badge/Version-v10.4--Ultimate-blue?style=flat-square)](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.4-Ultimate)
 [![OriginOS](https://img.shields.io/badge/OriginOS-7%20%7C%206-111111?style=flat-square)](#compatibility)
 [![Android](https://img.shields.io/badge/Android-12--17-3DDC84?style=flat-square)](#compatibility)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-orange?style=flat-square)](#requirements)
@@ -21,11 +21,11 @@ A clean, hardware-level **Root + LSPosed** gaming performance, thermal control, 
 
 | Category | Highlights |
 | :--- | :--- |
-| **Dashboard** | Live hardware status badges (**Root Ready**, **LSPosed Active**, **Q2 Chip**, detected games), CPU peak & per-cluster clocks, GPU clock/load, RAM usage, CPU/battery temps, and real-time **Battery Power Flow** (`W` / `mA`). |
-| **CPU / GPU** | Manual runtime thermal limit bypass with mandatory **Emergency Cutoff Temperature** (e.g. `105°C` ceiling that restores stock thermals & halves clocks), **Auto Thermal Bypass in MONSTER+**, **Lock All CPU Clusters**, and **Peak GPU Frequency Lock** (Adreno KGSL OPP 0). |
-| **Power & RAM** | Live battery telemetry (`W`, `mA`, `%`, `°C`, `V`), **Direct Drive Hardware Bypass** with `≥25%` floor and `250ms` safety guard, **Use Direct Drive in GameBar**, and **Auto-Off Bypass on Game Exit**. |
-| **Display & Touch** | **Panel Refresh Rate Unlock** (`Auto` / `60` / `90` / `120` / `144Hz`) via SurfaceFlinger, runtime **Color Saturation** boost (`1.00x` stock), **Keep Screen On While Monitoring**, **Unlock Max GameCube Touch Rate**, and **Runtime Touch Response Boost**. |
-| **Safety** | **Temporary-Root Safe Mode** — all runtime tweaks revert cleanly on reboot without modifying system partitions. |
+| **Dashboard** | Live hardware status badges (**Root Ready**, **LSPosed Active**, **Q2 Chip**, detected games), Floating **Performance HUD** (`FPS`, CPU/GPU/RAM/Battery), CPU peak & per-cluster clocks, GPU clock/load, temps, and real-time **Battery Power Flow** (`W` / `mA`). |
+| **CPU / GPU** | Manual runtime thermal limit bypass with mandatory **Emergency Cutoff Temperature** (`80–95°C`, default `90°C`, plus `46°C` battery cutoff with hysteresis), **MONSTER+ Thermal Bypass**, **Lock All CPU Clusters**, and **Peak GPU Frequency Lock** (Adreno KGSL & MediaTek GPU devfreq). |
+| **Power & RAM** | Live battery telemetry (`W`, `mA`, `%`, `°C`, `V`), **Direct Drive Hardware Bypass** (`game_bypass_charge_flag` priority) with `≥25%` floor, `<46°C` thermal guard, and `250ms` watchdog, **Smart Charge Limit** (boot re-armed, 0% CPU unplug standby), **Use Direct Drive in GameBar**, and **Auto-Off Bypass on Game Exit**. |
+| **Display & Touch** | **Panel Refresh Rate Unlock** (`Auto` / `60` / `90` / `120` / `144Hz+`) via Android 12–17 SurfaceFlinger, **Q-Chip MEMC / SR / VAA** (`NATIVE_XPQ_SAFE_GAMES` protected), **Resolution Downscale**, runtime **Color Saturation** boost (`1.00x` stock), **Keep Screen On**, and **Touch Response Boost**. |
+| **Safety** | **Full Cleanup / Revert All** — scrubs `persist.*` props, global whitelists, `/data/vendor/gaming/*-gpu` profiles, and `/data/local/tmp/ugm_*` runtime files in one tap. |
 
 ---
 
@@ -51,7 +51,7 @@ A clean, hardware-level **Root + LSPosed** gaming performance, thermal control, 
 
 ## Installation
 
-1. Download **`UltraGameModePlus-v10.2-Ultimate.apk`** from [Releases](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.2-Ultimate).
+1. Download **`UltraGameModePlus-v10.4-Ultimate.apk`** from [Releases](https://github.com/Fyndae/ultragamemode-plus/releases/tag/v10.4-Ultimate).
 2. Install the APK and enable the module in **LSPosed Manager**.
 3. Select the required module scopes (GameCube / System UI / target services) and reboot if prompted.
 4. Open **Ultra Game Mode+** and grant root access on first launch.
@@ -60,9 +60,9 @@ A clean, hardware-level **Root + LSPosed** gaming performance, thermal control, 
 
 ## Security & Architecture
 
-- **Package:** `com.ultragamemode.plus` (`v10.2-Ultimate`, `versionCode = 1005`)
+- **Package:** `com.ultragamemode.plus` (`v10.4-Ultimate`, `versionCode = 1007`, `arm64-v8a`)
 - **Engine:** LSPosed `libxposed` API 102 + `libsu` persistent root shell
-- **Protection:** R8 minification, rolling-XOR string encryption (`StrVault`), runtime SHA-256 signature verification (`IntegrityGuard`), and native shield (`libugm_shield.so`)
+- **Protection:** R8 minification, rolling-XOR string encryption (`StrVault`), runtime SHA-256 signature verification (`IntegrityGuard`), Binder sender-authenticated IPC (`EngineTriggerReceiver`), and 16 KB-aligned native shield (`libugm_shield.so`)
 
 ---
 

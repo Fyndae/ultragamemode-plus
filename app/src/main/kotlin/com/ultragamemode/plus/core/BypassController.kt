@@ -23,10 +23,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Unified Direct Drive Hardware Bypass & Charge Limit Controller (v10.0 Ultimate).
+ * Unified Direct Drive Hardware Bypass & Charge Limit Controller (v10.3 Ultimate).
  *
  * Uses libsu Shell.cmd exclusively on Dispatchers.IO with mandatory safety guardrails:
- *  - Refuses to enable bypass unless usb/online == 1 AND battery capacity >= 25%.
+ *  - Prioritizes Vivo CMS /sys/class/cms_class/game_bypass_charge_flag (falling back to disable_charge / input_suspend).
+ *  - Refuses to enable bypass unless usb/online == 1, battery capacity >= 25%, and battery temp < 46.0°C.
  *  - Starts BypassGuardService ONLY while active (never at boot).
  *  - Syncs Settings.Global ugm_hw_bypass_active so Vivo GameBar icon mirrors true hardware state.
  */
@@ -37,6 +38,7 @@ object BypassController {
     private const val KEY_CHARGE_LIMIT_ENABLED = "charge_limit_enabled"
     private const val KEY_CHARGE_LIMIT_PCT = "charge_limit_pct"
     private const val KEY_CHARGE_RESUME_MARGIN = "charge_resume_margin"
+    private const val KEY_MANUAL_BYPASS_DESIRED = "manual_bypass_desired"
 
     private val ioMutex = Mutex()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,6 +61,43 @@ object BypassController {
     private val _manualBypassDesired = MutableStateFlow(false)
     val manualBypassDesired: StateFlow<Boolean> = _manualBypassDesired.asStateFlow()
 
+    private val _chargeLimitBypassActive = MutableStateFlow(false)
+    val chargeLimitBypassActive: StateFlow<Boolean> = _chargeLimitBypassActive.asStateFlow()
+
+    val shouldEnforceBypass: Boolean
+        get() = _manualBypassDesired.value || _chargeLimitBypassActive.value
+
+    private fun buildEnableBypassCmd(): String = """
+        if [ -e ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ]; then
+          chmod 0664 ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null || true
+          printf '1' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null || true
+        fi
+        if [ "${'$'}(cat ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null | tr -d '\r\n ')" != "1" ]; then
+          if [ -e ${SysfsPaths.DISABLE_CHARGE} ]; then
+            chmod 0664 ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null || true
+            printf '1' > ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null || true
+          elif [ -e ${SysfsPaths.INPUT_SUSPEND} ]; then
+            chmod 0664 ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null || true
+            printf '1' > ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null || true
+          fi
+        fi
+    """.trimIndent()
+
+    private fun buildDisableBypassCmd(): String = """
+        if [ -e ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ]; then
+          chmod 0664 ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null || true
+          printf '0' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null || true
+        fi
+        if [ -e ${SysfsPaths.DISABLE_CHARGE} ]; then
+          chmod 0664 ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null || true
+          printf '0' > ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null || true
+        fi
+        if [ -e ${SysfsPaths.INPUT_SUSPEND} ]; then
+          V=${'$'}(cat ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null | tr -d '\r\n ')
+          [ "${'$'}V" = "1" ] && printf '0' > ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null || true
+        fi
+    """.trimIndent()
+
     internal fun setGuardRunning(running: Boolean) {
         _guardRunning.value = running
     }
@@ -79,6 +118,15 @@ object BypassController {
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .getInt(KEY_CHARGE_RESUME_MARGIN, 5).coerceIn(3, 15)
 
+    private fun saveManualBypassDesired(context: Context, desired: Boolean) {
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_MANUAL_BYPASS_DESIRED, desired).apply()
+    }
+
+    private fun loadManualBypassDesired(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MANUAL_BYPASS_DESIRED, false)
+
     fun setChargeLimitConfig(context: Context, enabled: Boolean, limitPct: Int, resumeMargin: Int = 5) {
         val appCtx = context.applicationContext
         appCtx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
@@ -90,11 +138,15 @@ object BypassController {
         bgScope.launch {
             if (enabled) {
                 val t = readTelemetry()
-                if (t.usbOnline && t.hasRoot && t.nodePresent) {
+                if (t.hasRoot && t.nodePresent) {
                     BypassGuardService.start(appCtx)
                 }
-            } else if (!_manualBypassDesired.value && _telemetry.value.bypassEnabled) {
-                setBypassEnabled(appCtx, false)
+            } else if (!_manualBypassDesired.value) {
+                if (_telemetry.value.bypassEnabled) {
+                    setBypassEnabled(appCtx, false)
+                } else {
+                    BypassGuardService.stop(appCtx)
+                }
             }
         }
     }
@@ -143,13 +195,23 @@ object BypassController {
                             return@withLock ToggleResult.RefusedLowBattery(fresh.capacity)
                         }
 
-                        val writeRes = Shell.cmd(
-                            "printf '1' > ${SysfsPaths.DISABLE_CHARGE} && ([ -w ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ] && printf '1' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} || true)"
-                        ).exec()
+                        if (fresh.tempTenthsC >= SysfsPaths.MAX_SAFE_BATT_TEMP_TENTHS_C) {
+                            val msg = String.format(java.util.Locale.US, "Refused: Battery temperature %.1f°C ≥ 46.0°C", fresh.tempC)
+                            _lastEvent.value = GuardEvent(msg, true)
+                            syncGameBarGlobalState(false)
+                            return@withLock ToggleResult.RefusedOverheat(fresh.tempC)
+                        }
+
+                        val writeRes = Shell.cmd(buildEnableBypassCmd()).exec()
                         val verify = readTelemetryLocked()
                         val lc = LocaleHelper.wrapContext(appCtx)
                         if (verify.bypassEnabled) {
-                            if (!fromChargeLimit) _manualBypassDesired.value = true
+                            if (fromChargeLimit) {
+                                _chargeLimitBypassActive.value = true
+                            } else {
+                                _manualBypassDesired.value = true
+                                saveManualBypassDesired(appCtx, true)
+                            }
                             syncGameBarGlobalState(true)
                             BypassGuardService.start(appCtx)
 
@@ -159,7 +221,7 @@ object BypassController {
                                 lc.getString(R.string.toast_dd_on)
                             }
                             _lastEvent.value = GuardEvent(msg, false)
-                            ActivityLog.add("DirectDrive", msg)
+                            ActivityLog.add("DirectDrive", "$msg (${verify.activeNodeLabel})")
                             ToggleResult.Enabled
                         } else {
                             val err = writeRes.err.joinToString(" ").ifBlank { lc.getString(R.string.toast_write_failed) }
@@ -170,13 +232,15 @@ object BypassController {
                         }
                     } else {
                         val lc = LocaleHelper.wrapContext(appCtx)
-                        val writeRes = Shell.cmd(
-                            "printf '0' > ${SysfsPaths.DISABLE_CHARGE} && ([ -w ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ] && printf '0' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} || true)"
-                        ).exec()
+                        val writeRes = Shell.cmd(buildDisableBypassCmd()).exec()
                         val verify = readTelemetryLocked()
-                        if (!fromChargeLimit) _manualBypassDesired.value = false
+                        _chargeLimitBypassActive.value = false
+                        if (!fromChargeLimit) {
+                            _manualBypassDesired.value = false
+                            saveManualBypassDesired(appCtx, false)
+                        }
                         syncGameBarGlobalState(false)
-                        if (!isChargeLimitEnabled(appCtx) || !verify.usbOnline) {
+                        if (!isChargeLimitEnabled(appCtx)) {
                             BypassGuardService.stop(appCtx)
                         }
 
@@ -198,53 +262,76 @@ object BypassController {
         }
 
     suspend fun forceSafeDisable(context: Context, reason: String) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
         ioMutex.withLock {
-            val appCtx = context.applicationContext
-            Shell.cmd(
-                "printf '0' > ${SysfsPaths.DISABLE_CHARGE}; [ -w ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ] && printf '0' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} || true"
-            ).exec()
+            Shell.cmd(buildDisableBypassCmd()).exec()
             _manualBypassDesired.value = false
+            _chargeLimitBypassActive.value = false
+            saveManualBypassDesired(appCtx, false)
             syncGameBarGlobalState(false)
             readTelemetryLocked()
             _lastEvent.value = GuardEvent(reason, true)
             ActivityLog.add("DirectDrive", reason)
-            
         }
+    }
+
+    suspend fun resetAllForCleanup(context: Context) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        ioMutex.withLock {
+            runCatching { Shell.cmd(buildDisableBypassCmd()).exec() }
+            _manualBypassDesired.value = false
+            _chargeLimitBypassActive.value = false
+            syncGameBarGlobalState(false)
+            _lastEvent.value = null
+            runCatching { readTelemetryLocked() }
+        }
+        BypassGuardService.stop(appCtx)
     }
 
     /**
      * Ultra-lightweight 250ms hardware lock tick:
-     * Reads usb/online, capacity, disable_charge, and game_bypass_charge_flag in ONE shell call,
-     * and immediately re-asserts both bypass nodes if OriginOS/CMS reset either one.
-     * Returns Pair(usbOnline, capacity).
+     * Prioritizes /sys/class/cms_class/game_bypass_charge_flag (falling back to disable_charge / input_suspend)
+     * in ONE shell call, immediately re-asserting bypass if OriginOS/CMS resets the node.
+     * Returns Triple(usbOnline, capacity, tempTenthsC).
      */
-    suspend fun fastGuardTick(): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
+    suspend fun fastGuardTick(): Triple<Boolean, Int, Int> = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            val enforce = if (_manualBypassDesired.value) "1" else "0"
+            val enforce = if (shouldEnforceBypass) "1" else "0"
             val out = Shell.cmd(
-                "U=\$(cat ${SysfsPaths.USB_ONLINE} 2>/dev/null); " +
-                    "C=\$(cat ${SysfsPaths.BATTERY_CAPACITY} 2>/dev/null); " +
-                    "D=\$(cat ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null); " +
-                    "G=\$(cat ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null); " +
-                    "if [ \"$enforce\" = \"1\" ] && [ \"\${U:-0}\" = \"1\" ] && [ \"\${C:-0}\" -ge ${SysfsPaths.MIN_SAFE_CAPACITY} ]; then " +
+                "U=\$(cat ${SysfsPaths.USB_ONLINE} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "C=\$(cat ${SysfsPaths.BATTERY_CAPACITY} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "T=\$(cat ${SysfsPaths.BATTERY_TEMP} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "if [ \"$enforce\" = \"1\" ] && [ \"\${U:-0}\" = \"1\" ] && [ \"\${C:-0}\" -ge ${SysfsPaths.MIN_SAFE_CAPACITY} ] && [ \"\${T:-350}\" -lt ${SysfsPaths.MAX_SAFE_BATT_TEMP_TENTHS_C} ]; then " +
+                    "if [ -e ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ]; then " +
+                    "G=\$(cat ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "[ \"\${G:-0}\" != \"1\" ] && { chmod 0664 ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null; printf '1' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null; }; " +
+                    "G2=\$(cat ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "if [ \"\${G2:-0}\" != \"1\" ] && [ -e ${SysfsPaths.DISABLE_CHARGE} ]; then " +
+                    "D=\$(cat ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null | tr -d '\\r\\n '); " +
                     "[ \"\${D:-0}\" != \"1\" ] && printf '1' > ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null; " +
-                    "[ -w ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ] && [ \"\${G:-0}\" != \"1\" ] && printf '1' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null; " +
                     "fi; " +
-                    "echo \"\${U:-0} \${C:--1}\""
+                    "elif [ -e ${SysfsPaths.DISABLE_CHARGE} ]; then " +
+                    "D=\$(cat ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "[ \"\${D:-0}\" != \"1\" ] && printf '1' > ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null; " +
+                    "elif [ -e ${SysfsPaths.INPUT_SUSPEND} ]; then " +
+                    "S=\$(cat ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null | tr -d '\\r\\n '); " +
+                    "[ \"\${S:-0}\" != \"1\" ] && printf '1' > ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null; " +
+                    "fi; fi; " +
+                    "echo \"\${U:-0} \${C:--1} \${T:-350}\""
             ).exec().out.firstOrNull().orEmpty().trim()
             val parts = out.split(Regex("\\s+"))
             val usbOn = parts.getOrNull(0) == "1"
             val cap = parts.getOrNull(1)?.toIntOrNull() ?: -1
-            usbOn to cap
+            val temp10 = parts.getOrNull(2)?.toIntOrNull() ?: 350
+            Triple(usbOn, cap, temp10)
         }
     }
 
     suspend fun reinforceBypassIfNeeded() = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            if (!_manualBypassDesired.value) return@withLock
-            Shell.cmd(
-                "printf '1' > ${SysfsPaths.DISABLE_CHARGE}; [ -w ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ] && printf '1' > ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} || true"
-            ).exec()
+            if (!shouldEnforceBypass) return@withLock
+            Shell.cmd(buildEnableBypassCmd()).exec()
             readTelemetryLocked()
         }
     }
@@ -252,27 +339,55 @@ object BypassController {
     suspend fun syncGuardIfNeeded(context: Context): PowerTelemetry = withContext(Dispatchers.IO) {
         val current = readTelemetry()
         val appCtx = context.applicationContext
+        val limitEnabled = isChargeLimitEnabled(appCtx)
+        val limitPct = getChargeLimitPct(appCtx)
+        val resumeMargin = getChargeResumeMargin(appCtx)
         if (current.bypassEnabled) {
             when {
                 !current.usbOnline -> {
                     forceSafeDisable(appCtx, "Safety cutoff: Charger unplugged")
-                    BypassGuardService.stop(appCtx)
+                    if (!limitEnabled) BypassGuardService.stop(appCtx)
                 }
-                current.capacity < SysfsPaths.MIN_SAFE_CAPACITY -> {
+                current.capacity in 0 until SysfsPaths.MIN_SAFE_CAPACITY -> {
                     forceSafeDisable(
                         appCtx,
                         "Safety cutoff: Battery below ${SysfsPaths.MIN_SAFE_CAPACITY}% (${current.capacity}%)"
                     )
-                    BypassGuardService.stop(appCtx)
+                    if (!limitEnabled) BypassGuardService.stop(appCtx)
                 }
-                !_guardRunning.value -> {
+                current.tempTenthsC >= SysfsPaths.MAX_SAFE_BATT_TEMP_TENTHS_C -> {
+                    forceSafeDisable(
+                        appCtx,
+                        String.format(java.util.Locale.US, "Safety cutoff: Battery reached %.1f°C (≥46.0°C)", current.tempC)
+                    )
+                    if (!limitEnabled) BypassGuardService.stop(appCtx)
+                }
+                else -> {
+                    if (!shouldEnforceBypass) {
+                        if (loadManualBypassDesired(appCtx) || !limitEnabled) {
+                            _manualBypassDesired.value = true
+                        } else if (current.capacity > (limitPct - resumeMargin)) {
+                            _chargeLimitBypassActive.value = true
+                        } else {
+                            _manualBypassDesired.value = true
+                        }
+                    }
                     syncGameBarGlobalState(true)
-                    BypassGuardService.start(appCtx)
+                    if (!_guardRunning.value) {
+                        BypassGuardService.start(appCtx)
+                    }
                 }
             }
         } else {
+            if (!loadManualBypassDesired(appCtx)) {
+                _manualBypassDesired.value = false
+            }
             syncGameBarGlobalState(false)
-            if (_guardRunning.value && !(isChargeLimitEnabled(appCtx) && current.usbOnline)) {
+            if (limitEnabled && current.hasRoot && current.nodePresent) {
+                if (!_guardRunning.value) {
+                    BypassGuardService.start(appCtx)
+                }
+            } else if (_guardRunning.value) {
                 BypassGuardService.stop(appCtx)
             }
         }
@@ -301,8 +416,18 @@ object BypassController {
         }
 
         val cmd = """
-            [ -e ${SysfsPaths.DISABLE_CHARGE} ] && echo "EXISTS=1" || echo "EXISTS=0"
+            if [ -e ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} ]; then
+              echo "EXISTS=1"; echo "NODE=bypass_flag"
+            elif [ -e ${SysfsPaths.DISABLE_CHARGE} ]; then
+              echo "EXISTS=1"; echo "NODE=disable_charge"
+            elif [ -e ${SysfsPaths.INPUT_SUSPEND} ]; then
+              echo "EXISTS=1"; echo "NODE=input_suspend"
+            else
+              echo "EXISTS=0"; echo "NODE=none"
+            fi
+            echo "BFLAG=${'$'}(cat ${SysfsPaths.GAME_BYPASS_CHARGE_FLAG} 2>/dev/null | tr -d '\r\n ')"
             echo "DISABLE=${'$'}(cat ${SysfsPaths.DISABLE_CHARGE} 2>/dev/null | tr -d '\r\n ')"
+            echo "ISUSP=${'$'}(cat ${SysfsPaths.INPUT_SUSPEND} 2>/dev/null | tr -d '\r\n ')"
             echo "USB=${'$'}(cat ${SysfsPaths.USB_ONLINE} 2>/dev/null | tr -d '\r\n ')"
             echo "CURR=${'$'}(cat ${SysfsPaths.BATTERY_CURRENT_NOW} 2>/dev/null | tr -d '\r\n ')"
             echo "VOLT=${'$'}(cat ${SysfsPaths.BATTERY_VOLTAGE_NOW} 2>/dev/null | tr -d '\r\n ')"
@@ -314,7 +439,7 @@ object BypassController {
         """.trimIndent()
 
         val result = Shell.cmd(cmd).exec()
-        val map = HashMap<String, String>(12)
+        val map = HashMap<String, String>(16)
         for (line in result.out) {
             val idx = line.indexOf('=')
             if (idx > 0) {
@@ -323,11 +448,15 @@ object BypassController {
         }
 
         val now = System.currentTimeMillis()
+        val bflag = map["BFLAG"].orEmpty()
+        val dchg = map["DISABLE"].orEmpty().ifEmpty { map["ISUSP"].orEmpty() }
         val parsed = PowerTelemetry(
             initialized = true,
             hasRoot = true,
             nodePresent = map["EXISTS"] == "1",
-            disableChargeRaw = map["DISABLE"].orEmpty().ifEmpty { "--" },
+            bypassFlagRaw = bflag.ifEmpty { "--" },
+            disableChargeRaw = dchg.ifEmpty { "--" },
+            activeNodeLabel = map["NODE"].orEmpty().ifEmpty { "cms" },
             usbOnlineRaw = map["USB"].orEmpty().ifEmpty { "--" },
             currentNowUa = map["CURR"]?.toLongOrNull() ?: 0L,
             voltageNowUv = map["VOLT"]?.toLongOrNull() ?: 0L,
@@ -376,6 +505,9 @@ object BypassBridge {
                     is ToggleResult.RefusedLowBattery -> lc.getString(
                         R.string.toast_dd_refused_low_batt_fmt, res.capacity, SysfsPaths.MIN_SAFE_CAPACITY
                     )
+                    is ToggleResult.RefusedOverheat -> String.format(
+                        java.util.Locale.US, "Refused: Battery %.1f°C ≥ 46.0°C", res.tempC
+                    )
                     ToggleResult.NoRoot -> lc.getString(R.string.toast_root_required)
                     ToggleResult.NodeMissing -> lc.getString(R.string.toast_dd_node_missing)
                     is ToggleResult.WriteFailed -> lc.getString(R.string.toast_failed_fmt, res.detail)
@@ -383,6 +515,34 @@ object BypassBridge {
                 }
                 Toast.makeText(context.applicationContext, toastMsg, Toast.LENGTH_SHORT).show()
                 onDone.run()
+            }
+        }
+    }
+
+    @JvmStatic
+    fun autoDisableOnGameExitIfDesired(context: Context, onDone: Runnable) {
+        scope.launch {
+            val appCtx = context.applicationContext
+            val cur = BypassController.readTelemetry()
+            val heldByLimit = BypassController.isChargeLimitEnabled(appCtx) &&
+                cur.capacity >= BypassController.getChargeLimitPct(appCtx)
+            if (!heldByLimit && (BypassController.manualBypassDesired.value || cur.bypassEnabled)) {
+                BypassController.setBypassEnabled(appCtx, false)
+            }
+            withContext(Dispatchers.Main) {
+                onDone.run()
+            }
+        }
+    }
+
+    @JvmStatic
+    fun ensureChargeLimitWatchdogOnBoot(context: Context) {
+        val appCtx = context.applicationContext
+        if (!BypassController.isChargeLimitEnabled(appCtx)) return
+        scope.launch {
+            val t = BypassController.readTelemetry()
+            if (t.hasRoot && t.nodePresent) {
+                BypassGuardService.start(appCtx)
             }
         }
     }

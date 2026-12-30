@@ -43,7 +43,7 @@
     <string name="sec_status_verified">Đã xác thực chữ ký APK (SHA-256)</string>
     <string name="sec_status_tampered">Kiểm tra toàn vẹn thất bại</string>
     <string name="toast_blocked_tamper">Đã chặn: Xác thực toàn vẹn APK thất bại</string>
-    <string name="dash_subtitle">v10.2 Ultimate · Bảng điều khiển</string>
+    <string name="dash_subtitle">v10.4 Ultimate · Bảng điều khiển</string>
     <string name="pill_thermal_guard">BẢO VỆ NHIỆT</string>
     <string name="pill_manual">THỦ CÔNG</string>
     <string name="pill_overdrive">OVERDRIVE</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">CHU KỲ</string>
     <string name="dlg_touch_swipe_here">Vuốt thật nhanh tại đây</string>
     <string name="settings_title">Cài đặt</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.2 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
     <string name="sec_hud_fps">HUD nổi &amp; Thống kê FPS</string>
     <string name="hud_mode_off">Tắt</string>
     <string name="hud_mode_fps">Chỉ FPS</string>
@@ -334,6 +334,12 @@
     <string name="import_backup_summary">Khôi phục trực tiếp cấu hình từ tệp JSON đã xuất trước đó</string>
     <string name="reset_all_title">Dừng tất cả &amp; Khôi phục mặc định</string>
     <string name="reset_all_summary">Dừng mọi tinh chỉnh, trả lại xung nhịp/nhiệt độ/màn hình gốc &amp; đặt lại cấu hình mặc định</string>
+    <string name="full_cleanup_title">Dọn sạch hoàn toàn / Hoàn nguyên gốc</string>
+    <string name="full_cleanup_summary">Xóa toàn bộ thuộc tính persist.*, danh sách trắng toàn cục, hồ sơ /data/vendor/gaming/*-gpu &amp; tệp tạm để gỡ cài đặt sạch 100%</string>
+    <string name="full_cleanup_dlg_title">Dọn sạch &amp; Hoàn nguyên toàn bộ?</string>
+    <string name="full_cleanup_dlg_body">Thao tác này sẽ dừng mọi tiến trình, khôi phục 100% xung nhịp/nhiệt/màn hình/sạc nhánh gốc, xóa sạch thuộc tính persist.*, danh sách trắng VAA/VSR/XPQ và hồ sơ /data/vendor/gaming/*-gpu.</string>
+    <string name="full_cleanup_confirm_btn">Dọn &amp; Hoàn nguyên</string>
+    <string name="toast_full_cleanup_done">Đã dọn sạch hoàn toàn • Đã gỡ bỏ mọi thuộc tính persist, whitelist &amp; hồ sơ GPU</string>
     <string name="sec_about_credits">Giới thiệu &amp; Tác giả</string>
     <string name="about_author_label">Tác giả · %1$s</string>
     <string name="about_credits_detail">Được phát triển bởi Rakibul Islam Rifat (Black Rose) dành riêng cho iQOO &amp; Vivo OriginOS · Sạc nhánh phần cứng Direct Drive · Đồ họa Q-Chip · Bộ tinh chỉnh CPU/GPU, Màn hình &amp; Cảm ứng toàn diện</string>

@@ -48,6 +48,7 @@ data class CpuClusterInfo(
 data class GpuInfo(
     val available: Boolean = false,
     val vendor: String = "Adreno",
+    val devfreqPath: String = "",
     val curMhz: Int = 0,
     val minMhz: Int = 0,
     val maxMhz: Int = 0,
@@ -99,7 +100,7 @@ data class ManualTuningSpec(
     val gpuMaxMhz: Int = 0,
     val gpuForceOn: Boolean = false,
     val thermalBypass: Boolean = false,
-    val thermalCutoffC: Int = 105,
+    val thermalCutoffC: Int = 90,
     val cpusetPreset: String = "stock"
 )
 
@@ -133,6 +134,7 @@ object HardwareTuner {
     private const val PREF_BACKUP = "ugm_hw_original_backup"
     private const val PREF_RAM_ORIG = "ugm_ram_ufs_originals"
     private const val PREF_FPS_SESSIONS = "ugm_fps_sessions"
+    private const val MANUAL_STATE_ENV = "/data/local/tmp/ugm_manual_active.env"
 
     private val ioMutex = Mutex()
 
@@ -166,12 +168,14 @@ object HardwareTuner {
     private val _fpsSessions = MutableStateFlow<List<FpsSessionRecord>>(emptyList())
     val fpsSessions: StateFlow<List<FpsSessionRecord>> = _fpsSessions.asStateFlow()
 
-    // Thermal services discovered safely on Qualcomm/Vivo/OriginOS
+    // Genuine thermal services ONLY (NEVER stop Vivo vdtf / vivoperfservice / vivosymphony / perfservice — causes OriginOS 7 call & UI freezes!)
     private const val THERMAL_SVC_LIST =
         "thermal-engine vendor.thermal-engine thermal-engine-v2 vendor.thermal-engine-v2 " +
             "vendor.thermal-hal vendor.thermal-hal-2-0 vendor.qti-thermal qti_thermal " +
-            "thermal_manager thermald mi_thermald vdtf vivo-vdtf-service " +
-            "vendor.vivoperfservice vivo-vperf-hal-1-0 vendor.vivosymphonyservice poweropt-service"
+            "thermal_manager thermal thermald mi_thermald thermalloadalgod thermal_core mtk_thermal poweropt-service"
+
+    private const val VIVO_PERF_KEEPALIVE_SVCS =
+        "vdtf vivo-vdtf-service vendor.vivoperfservice vivo-vperf-hal-1-0 vendor.vivosymphonyservice vendor.perfservice"
 
     /**
      * Full hardware scan: CPU clusters, cores, GPU KGSL, RAM, real CPU/GPU temps, SurfaceFlinger display modes.
@@ -229,7 +233,28 @@ object HardwareTuner {
                       gaf=${'$'}(cat $kgsl/gpu_available_frequencies 2>/dev/null | tr '\n' ' ')
                       gag=${'$'}(cat $kgsl/devfreq/available_governors 2>/dev/null | tr '\n' ' ')
                       gfon=${'$'}(cat $kgsl/force_clk_on 2>/dev/null)
-                      echo "GPU|Adreno|${'$'}gcur|${'$'}gmin|${'$'}gmax|${'$'}gload|${'$'}ggov|${'$'}gaf|${'$'}gag|${'$'}gfon"
+                      echo "GPU|Adreno|$kgsl/devfreq|${'$'}gcur|${'$'}gmin|${'$'}gmax|${'$'}gload|${'$'}ggov|${'$'}gaf|${'$'}gag|${'$'}gfon"
+                    else
+                      MDEV=""
+                      for md in /sys/class/devfreq/*mali* /sys/class/devfreq/*gpu* /sys/class/devfreq/*gpufreq*; do
+                        case "${'$'}{md##*/}" in *gpubw*) continue ;; esac
+                        if [ -d "${'$'}md" ] && [ -f "${'$'}md/available_frequencies" ]; then MDEV="${'$'}md"; break; fi
+                      done
+                      if [ -n "${'$'}MDEV" ]; then
+                        gcur=${'$'}(cat "${'$'}MDEV/cur_freq" 2>/dev/null)
+                        gmin=${'$'}(cat "${'$'}MDEV/min_freq" 2>/dev/null)
+                        gmax=${'$'}(cat "${'$'}MDEV/max_freq" 2>/dev/null)
+                        gload=${'$'}(cat /sys/module/ged/parameters/gpu_loading 2>/dev/null | tr -dc '0-9')
+                        ggov=${'$'}(cat "${'$'}MDEV/governor" 2>/dev/null)
+                        gaf=${'$'}(cat "${'$'}MDEV/available_frequencies" 2>/dev/null | tr '\n' ' ')
+                        gag=${'$'}(cat "${'$'}MDEV/available_governors" 2>/dev/null | tr '\n' ' ')
+                        gfon=${'$'}(cat /sys/module/ged/parameters/gpu_boost_enable 2>/dev/null)
+                        echo "GPU|MediaTek|${'$'}MDEV|${'$'}gcur|${'$'}gmin|${'$'}gmax|${'$'}{gload:-0}|${'$'}{ggov:-simple_ondemand}|${'$'}gaf|${'$'}gag|${'$'}{gfon:-0}"
+                      elif [ -f /sys/kernel/ged/hal/current_freqency ]; then
+                        gcur=${'$'}(awk '{print ${'$'}1}' /sys/kernel/ged/hal/current_freqency 2>/dev/null)
+                        gload=${'$'}(cat /sys/module/ged/parameters/gpu_loading 2>/dev/null | tr -dc '0-9')
+                        echo "GPU|MediaTek||${'$'}{gcur:-0}|0|0|${'$'}{gload:-0}|ged|||0"
+                      fi
                     fi
                     MT=${'$'}(awk '/MemTotal:/{print ${'$'}2}' /proc/meminfo 2>/dev/null)
                     MA=${'$'}(awk '/MemAvailable:/{print ${'$'}2}' /proc/meminfo 2>/dev/null)
@@ -253,7 +278,7 @@ object HardwareTuner {
                 """.trimIndent())
                 if (includeDisplayModes || _hwState.value.supportedDisplayModes.isEmpty()) {
                     appendLine("""
-                        dumpsys SurfaceFlinger 2>/dev/null | grep -E 'activeMode=|^\s+\{id=' | head -n 16 | while IFS= read -r l; do
+                        dumpsys SurfaceFlinger 2>/dev/null | grep -E 'activeMode|vsyncRate=|peakRefreshRate=' | head -n 64 | while IFS= read -r l; do
                           echo "SF|${'$'}l"
                         done
                     """.trimIndent())
@@ -288,7 +313,7 @@ object HardwareTuner {
                             val sgov = p[8].trim().ifEmpty { "walt" }
                             val af = p[9].trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }.distinct().sorted()
                             val availFreqs = if (af.isEmpty()) listOf(imin, imax).distinct().sorted() else {
-                                (af + imax).distinct().sorted()
+                                (af + imin + imax).distinct().sorted()
                             }
                             val ag = p[10].trim().split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
                             clusters += CpuClusterInfo(
@@ -314,33 +339,42 @@ object HardwareTuner {
                     }
                     line.startsWith("GPU|") -> {
                         val p = line.split("|")
-                        if (p.size >= 10) {
+                        if (p.size >= 11) {
                             val vendor = p[1].trim()
-                            val curHz = p[2].trim().toLongOrNull() ?: 0L
-                            val minHz = p[3].trim().toLongOrNull() ?: 0L
-                            val maxHz = p[4].trim().toLongOrNull() ?: 0L
-                            val load = p[5].trim().toIntOrNull() ?: 0
-                            val gov = p[6].trim().ifEmpty { "msm-adreno-tz" }
-                            val availMhz = p[7].trim().split(Regex("\\s+"))
+                            val dfPath = p[2].trim()
+                            fun toMhz(raw: Long): Int = when {
+                                raw >= 10_000_000L -> (raw / 1_000_000L).toInt()
+                                raw >= 10_000L -> (raw / 1_000L).toInt()
+                                else -> raw.toInt()
+                            }
+                            val curRaw = p[3].trim().toLongOrNull() ?: 0L
+                            val minRaw = p[4].trim().toLongOrNull() ?: 0L
+                            val maxRaw = p[5].trim().toLongOrNull() ?: 0L
+                            val load = p[6].trim().toIntOrNull() ?: 0
+                            val defGov = if (vendor == "Adreno") "msm-adreno-tz" else "simple_ondemand"
+                            val gov = p[7].trim().ifEmpty { defGov }
+                            val availMhz = p[8].trim().split(Regex("\\s+"))
                                 .mapNotNull { it.toLongOrNull() }
-                                .map { (it / 1_000_000L).toInt() }
+                                .map { toMhz(it) }
                                 .filter { it > 0 }
                                 .distinct()
                                 .sorted()
-                            val availGovs = p[8].trim().split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
-                            val fon = p[9].trim() == "1"
+                            val availGovs = p[9].trim().split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
+                            val fon = p[10].trim() == "1"
+                            val curM = toMhz(curRaw)
                             gpuInfo = GpuInfo(
-                                available = true,
+                                available = availMhz.isNotEmpty() || curM > 0,
                                 vendor = vendor,
-                                curMhz = (curHz / 1_000_000L).toInt(),
-                                minMhz = (minHz / 1_000_000L).toInt(),
-                                maxMhz = (maxHz / 1_000_000L).toInt(),
-                                hwMinMhz = availMhz.firstOrNull() ?: 231,
-                                hwMaxMhz = availMhz.lastOrNull() ?: 903,
+                                devfreqPath = dfPath,
+                                curMhz = curM,
+                                minMhz = toMhz(minRaw),
+                                maxMhz = toMhz(maxRaw),
+                                hwMinMhz = availMhz.firstOrNull() ?: (if (curM > 0) curM else 231),
+                                hwMaxMhz = availMhz.lastOrNull() ?: (if (curM > 0) curM else 903),
                                 loadPct = load,
                                 governor = gov,
                                 availFreqsMhz = availMhz,
-                                availGovernors = availGovs.ifEmpty { listOf("msm-adreno-tz") },
+                                availGovernors = availGovs.ifEmpty { listOf(defGov) },
                                 forceOn = fon
                             )
                         }
@@ -371,18 +405,19 @@ object HardwareTuner {
                     }
                     line.startsWith("SF|") -> {
                         val s = line.removePrefix("SF|")
-                        val resMatch = Regex("""resolution=(\d+)x(\d+)""").find(s)
-                        val hzMatch = Regex("""vsyncRate=([\d.]+)\s*Hz""").find(s)
-                        val idMatch = Regex("""\{id=(\d+)""").find(s)
+                        val resMatch = Regex("""(?:resolution=|width=)(\d+)(?:x|,\s*height=)(\d+)""").find(s)
+                        val hzMatch = Regex("""(?:vsyncRate|peakRefreshRate|fps)=([\d.]+)""").find(s)
+                        val idMatch = Regex("""\bid=(\d+)\b""").find(s)
                         val w = resMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
                         val h = resMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
                         val hz = hzMatch?.groupValues?.get(1)?.toFloatOrNull()?.let { Math.round(it) } ?: 0
-                        if (s.contains("activeMode=")) {
+                        if (s.contains("activeMode")) {
                             if (hz > 0) activeHz = hz
                             if (w > 0 && h > 0) {
                                 nativeW = w; nativeH = h
                             }
-                        } else if (idMatch != null && hz > 0 && w > 0 && h > 0) {
+                        }
+                        if (idMatch != null && hz > 0 && w > 0 && h > 0) {
                             val sfId = idMatch.groupValues[1].toIntOrNull() ?: -1
                             if (sfId >= 0) {
                                 sfModes += DisplayModeOption(hz, sfId, w, h)
@@ -406,10 +441,13 @@ object HardwareTuner {
                 _hwState.value.supportedDisplayModes
             }
 
+            val sortedPolicies = clusters.sortedBy { it.policyName.removePrefix("policy").toIntOrNull() ?: 99 }
+            val labeledClusters = assignAccurateClusterLabels(sortedPolicies)
+
             val next = LiveHardwareState(
                 initialized = true,
                 hasRoot = true,
-                clusters = clusters.sortedBy { it.policyName.removePrefix("policy").toIntOrNull() ?: 99 },
+                clusters = labeledClusters,
                 coreOnline = coreOnline,
                 gpu = gpuInfo,
                 ramUsedGb = ramUsedGb,
@@ -423,6 +461,38 @@ object HardwareTuner {
             _hwState.value = next
             next
         }
+    }
+
+    private fun assignAccurateClusterLabels(sortedPolicies: List<CpuClusterInfo>): List<CpuClusterInfo> {
+        if (sortedPolicies.isEmpty()) return sortedPolicies
+        val byPerfRank = sortedPolicies.sortedWith(
+            compareBy<CpuClusterInfo> { it.infoMaxKhz }
+                .thenBy { it.policyName.removePrefix("policy").toIntOrNull() ?: 99 }
+        )
+        val tierNames = when (byPerfRank.size) {
+            1 -> listOf("CPU")
+            2 -> listOf("Little", "Prime")
+            3 -> listOf("Little", "Big", "Prime")
+            4 -> listOf("Little", "Mid", "Big", "Prime")
+            else -> byPerfRank.indices.map { idx ->
+                when (idx) {
+                    0 -> "Little"
+                    byPerfRank.lastIndex -> "Prime"
+                    else -> "Big$idx"
+                }
+            }
+        }
+        val labelByPolicy = HashMap<String, String>(byPerfRank.size)
+        byPerfRank.forEachIndexed { rankIdx, c ->
+            val coreIds = c.relatedCpus.split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+            val coreTag = when {
+                coreIds.size == 1 -> "CPU ${coreIds.first()}"
+                coreIds.size > 1 -> "CPU ${coreIds.first()}-${coreIds.last()}"
+                else -> c.policyName
+            }
+            labelByPolicy[c.policyName] = "${tierNames[rankIdx]} ($coreTag)"
+        }
+        return sortedPolicies.map { c -> c.copy(label = labelByPolicy[c.policyName] ?: c.label) }
     }
 
     private fun inferClusterLabel(policyName: String, relatedCpus: String, maxKhz: Int): String {
@@ -442,57 +512,72 @@ object HardwareTuner {
     }
 
     /**
-     * Reads real CPU & GPU silicon temperature in a fast single shell call (never spoofed).
+     * Reads real CPU, GPU & Battery temperature in a fast single shell call (never spoofed).
      */
-    suspend fun readRealPeakTempC(): Pair<Float, Float> = withContext(Dispatchers.IO) {
+    suspend fun readRealPeakTempC(): Triple<Float, Float, Float> = withContext(Dispatchers.IO) {
+        val battTempPath = StrVault.s(StrVault.SYS_BATT_TEMP)
         val out = Shell.cmd("""
-            CT=0; GT=0
+            CT=0; GT=0; BT=0
+            [ -r $battTempPath ] && BT=${'$'}(cat $battTempPath 2>/dev/null | tr -d '\r\n ')
             for tz in /sys/class/thermal/thermal_zone*; do
               [ -r "${'$'}tz/type" ] || continue
-              tp=${'$'}(cat "${'$'}tz/type" 2>/dev/null)
+              tp=${'$'}(cat "${'$'}tz/type" 2>/dev/null | tr 'A-Z' 'a-z')
               tv=${'$'}(cat "${'$'}tz/temp" 2>/dev/null)
               case "${'$'}tv" in ''|*[!0-9-]*) continue ;; esac
               [ "${'$'}tv" -gt 1000 ] && tc=${'$'}((tv / 100)) || tc=${'$'}((tv * 10))
               [ "${'$'}tc" -gt 1350 ] && continue
               case "${'$'}tp" in
-                *cpu*|*tsens*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
+                *cpu*|*tsens*|*soc*|*mtktscpu*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
                 *gpu*|*gpuss*) [ "${'$'}tc" -gt "${'$'}GT" ] && GT="${'$'}tc" ;;
               esac
             done
-            echo "${'$'}CT ${'$'}GT"
+            echo "${'$'}CT ${'$'}GT ${'$'}{BT:-0}"
         """.trimIndent()).exec().out.firstOrNull().orEmpty().trim()
         val parts = out.split(Regex("\\s+"))
         val c = (parts.getOrNull(0)?.toIntOrNull() ?: 0) / 10f
         val g = (parts.getOrNull(1)?.toIntOrNull() ?: 0) / 10f
+        val b = (parts.getOrNull(2)?.toIntOrNull() ?: 0) / 10f
         if (c > 0f || g > 0f) {
             _hwState.value = _hwState.value.copy(
                 cpuTempC = if (c > 0f) c else _hwState.value.cpuTempC,
                 gpuTempC = if (g > 0f) g else _hwState.value.gpuTempC
             )
         }
-        c to g
+        Triple(c, g, b)
     }
 
     /**
-     * Reads real live FPS from SurfaceFlinger layer latency (gracefully returns 0 if idle).
+     * Reads real live FPS from SurfaceFlinger layer latency across active candidate game/app layers (returns 0 if idle).
      */
     suspend fun sampleSurfaceFlingerFps(): Int = withContext(Dispatchers.IO) {
         val out = Shell.cmd("""
-            LAYER=${'$'}(dumpsys SurfaceFlinger --list 2>/dev/null | grep -E 'SurfaceView\[|BLAST' | grep -v -E 'StatusBar|NavigationBar|Wallpaper|InputMethod|NotificationShade|OverlayHud' | tail -n 1)
-            [ -z "${'$'}LAYER" ] && exit 0
-            dumpsys SurfaceFlinger --latency "${'$'}LAYER" 2>/dev/null | awk '
-              NR==1 { next }
-              NF==3 && ${'$'}2 > 0 && ${'$'}2 < 9223372036854775807 {
-                if (first == 0) first = ${'$'}2;
-                last = ${'$'}2;
-                cnt++;
-              }
-              END {
-                if (cnt >= 4 && last > first) {
-                  fps = (cnt - 1) * 1000000000.0 / (last - first);
-                  if (fps >= 1 && fps <= 240) printf "%d\n", int(fps + 0.5);
-                }
-              }'
+            NOW_NS=${'$'}(awk '/^now/{print ${'$'}3; exit}' /proc/timer_list 2>/dev/null)
+            dumpsys SurfaceFlinger --list 2>/dev/null \
+              | grep -E 'SurfaceView\[|\(BLAST\)' \
+              | grep -v -E 'StatusBar|NavigationBar|Wallpaper|InputMethod|NotificationShade|OverlayHud|EdgeView|GameBar|Sideslide|Toast|Screenshot|Bounds for ' \
+              | tail -n 6 \
+              | awk '{a[NR]=${'$'}0} END{for(i=NR;i>=1;i--) print a[i]}' \
+              | while IFS= read -r LAYER; do
+                  [ -z "${'$'}LAYER" ] && continue
+                  FPS=${'$'}(dumpsys SurfaceFlinger --latency "${'$'}LAYER" 2>/dev/null | awk -v now="${'$'}{NOW_NS:-0}" '
+                    NR==1 { next }
+                    NF==3 && ${'$'}2 > 0 && ${'$'}2 < 9223372036854775807 {
+                      if (now > 0 && (now - ${'$'}2) > 3000000000) next;
+                      if (first == 0) first = ${'$'}2;
+                      last = ${'$'}2;
+                      cnt++;
+                    }
+                    END {
+                      if (cnt >= 4 && last > first) {
+                        fps = (cnt - 1) * 1000000000.0 / (last - first);
+                        if (fps >= 1 && fps <= 240) printf "%d\n", int(fps + 0.5);
+                      }
+                    }')
+                  if [ -n "${'$'}FPS" ] && [ "${'$'}FPS" -gt 0 ] 2>/dev/null; then
+                    echo "${'$'}FPS"
+                    break
+                  fi
+                done
         """.trimIndent()).exec().out.firstOrNull()?.trim()?.toIntOrNull() ?: 0
         _hwState.value = _hwState.value.copy(currentFps = out)
         out
@@ -539,12 +624,18 @@ object HardwareTuner {
         jo.put("createdAt", System.currentTimeMillis())
         val arr = JSONArray()
         for (c in st.clusters) {
+            val stockGov = when {
+                c.governor != "performance" && c.governor.isNotBlank() -> c.governor
+                "walt" in c.availGovernors -> "walt"
+                "schedutil" in c.availGovernors -> "schedutil"
+                else -> c.availGovernors.firstOrNull { it != "performance" } ?: "schedutil"
+            }
             arr.put(JSONObject().apply {
                 put("policy", c.policyName)
                 put("label", c.label)
                 put("minKhz", c.infoMinKhz)
                 put("maxKhz", c.infoMaxKhz)
-                put("gov", if (c.governor == "performance") "walt" else c.governor)
+                put("gov", stockGov)
             })
         }
         jo.put("clusters", arr)
@@ -573,7 +664,8 @@ object HardwareTuner {
                 appendThermalRestoreCommands(sb)
                 val msmPerf = StrVault.s(StrVault.SYS_MSM_PERF)
                 val cpuBase = StrVault.s(StrVault.SYS_CPUFREQ)
-                sb.appendLine("echo '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerf 2>/dev/null || true")
+                sb.appendLine("chmod 0664 $msmPerf 2>/dev/null || true")
+                sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerf 2>/dev/null || true")
                 val arr = jo.optJSONArray("clusters")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
@@ -590,7 +682,29 @@ object HardwareTuner {
                     }
                 }
                 appendGpuRestoreCommands(sb)
+                val g = jo.optJSONObject("gpu")
+                if (g != null && g.optBoolean("available", false)) {
+                    val savedGov = g.optString("gov", "")
+                    val savedMinMhz = g.optInt("minMhz", 0)
+                    val savedMaxMhz = g.optInt("maxMhz", 0)
+                    if (_hwState.value.gpu.vendor == "Adreno") {
+                        val kgsl = StrVault.s(StrVault.SYS_KGSL)
+                        if (savedGov.matches(Regex("[a-zA-Z0-9_-]+"))) {
+                            sb.appendLine("printf '%s' '$savedGov' > $kgsl/devfreq/governor 2>/dev/null || true")
+                        }
+                        if (savedMaxMhz > 0) {
+                            val maxHz = savedMaxMhz.toLong() * 1_000_000L
+                            sb.appendLine("printf '%s' '$maxHz' > $kgsl/max_gpuclk 2>/dev/null || true")
+                            sb.appendLine("printf '%s' '$maxHz' > $kgsl/devfreq/max_freq 2>/dev/null || true")
+                        }
+                        if (savedMinMhz > 0) {
+                            val minHz = savedMinMhz.toLong() * 1_000_000L
+                            sb.appendLine("printf '%s' '$minHz' > $kgsl/devfreq/min_freq 2>/dev/null || true")
+                        }
+                    }
+                }
                 appendCoreAndCpusetRestoreCommands(sb)
+                sb.appendLine("rm -f $MANUAL_STATE_ENV 2>/dev/null || true")
                 Shell.cmd(sb.toString()).exec()
                 _manualActive.value = false
                 _thermalBypassActive.value = false
@@ -630,20 +744,40 @@ object HardwareTuner {
     /** Called periodically by ManualTuningService to hold bounds against system overrides without extra spam. */
     suspend fun reinforceActiveManualLocked(): Boolean = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            val spec = _activeManualSpec.value ?: return@withLock false
             if (_thermalCutoffTripped.value) return@withLock false
-            applyManualSpecLocked(spec, reApplyThermal = false)
+            val spec = _activeManualSpec.value
+            if (spec != null) {
+                return@withLock applyManualSpecLocked(spec, reApplyThermal = _thermalBypassActive.value)
+            }
+            if (_thermalBypassActive.value) {
+                val sb = StringBuilder()
+                appendThermalDisableCommands(sb)
+                appendManualStateMarker(sb, manualCpuGpu = false, manualThermal = true)
+                return@withLock Shell.cmd(sb.toString()).exec().isSuccess
+            }
+            false
+        }
+    }
+
+    private fun appendManualStateMarker(sb: StringBuilder, manualCpuGpu: Boolean, manualThermal: Boolean) {
+        if (!manualCpuGpu && !manualThermal) {
+            sb.appendLine("rm -f $MANUAL_STATE_ENV 2>/dev/null || true")
+        } else {
+            val cg = if (manualCpuGpu) 1 else 0
+            val th = if (manualThermal) 1 else 0
+            sb.appendLine("printf 'MANUAL_CPU_GPU=%d\\nMANUAL_THERMAL_BYPASS=%d\\n' $cg $th > $MANUAL_STATE_ENV 2>/dev/null && chmod 0644 $MANUAL_STATE_ENV 2>/dev/null || true")
         }
     }
 
     private fun applyManualSpecLocked(spec: ManualTuningSpec, reApplyThermal: Boolean): Boolean {
         val sb = StringBuilder()
 
-        if (spec.thermalBypass && reApplyThermal) {
+        if ((spec.thermalBypass || _thermalBypassActive.value) && reApplyThermal) {
             appendThermalDisableCommands(sb)
         } else if (!spec.thermalBypass && _thermalBypassActive.value && reApplyThermal) {
             appendThermalRestoreCommands(sb)
         }
+        appendManualStateMarker(sb, manualCpuGpu = true, manualThermal = spec.thermalBypass || _thermalBypassActive.value)
 
         // Uncap Qualcomm msm_performance ceiling so manual Max MHz actually applies
         val msmPerf = StrVault.s(StrVault.SYS_MSM_PERF)
@@ -665,39 +799,65 @@ object HardwareTuner {
             sb.appendLine("printf '%s' '$mx' > $p/scaling_max_freq 2>/dev/null || true")
         }
 
-        // GPU KGSL manual bounds
+        // GPU manual bounds (Qualcomm Adreno KGSL or MediaTek Mali / gpufreqv2)
         val gpuState = _hwState.value.gpu
         if (gpuState.available && spec.gpuMaxMhz > 0) {
-            val kgsl = StrVault.s(StrVault.SYS_KGSL)
-            val minHz = spec.gpuMinMhz.coerceAtLeast(gpuState.hwMinMhz).toLong() * 1_000_000L
-            val maxHz = spec.gpuMaxMhz.coerceAtLeast(spec.gpuMinMhz).toLong() * 1_000_000L
-            val descFreqs = gpuState.availFreqsMhz.sortedDescending()
-            val maxLvl = descFreqs.indexOfFirst { it <= spec.gpuMaxMhz }.let { if (it < 0) 0 else it }
-            val minLvl = descFreqs.indexOfLast { it >= spec.gpuMinMhz }.let { if (it < 0) (descFreqs.size - 1).coerceAtLeast(0) else it }
+            if (gpuState.vendor == "Adreno") {
+                val kgsl = StrVault.s(StrVault.SYS_KGSL)
+                val hwMinHz = gpuState.hwMinMhz.toLong() * 1_000_000L
+                val hwMaxHz = gpuState.hwMaxMhz.coerceAtLeast(gpuState.hwMinMhz).toLong() * 1_000_000L
+                val minHz = spec.gpuMinMhz.coerceAtLeast(gpuState.hwMinMhz).toLong() * 1_000_000L
+                val maxHz = spec.gpuMaxMhz.coerceAtLeast(spec.gpuMinMhz).toLong() * 1_000_000L
+                val descFreqs = gpuState.availFreqsMhz.sortedDescending()
+                val lowestLvl = (descFreqs.size - 1).coerceAtLeast(0)
+                val maxLvl = descFreqs.indexOfFirst { it <= spec.gpuMaxMhz }.let { if (it < 0) 0 else it }
+                val minLvl = descFreqs.indexOfLast { it >= spec.gpuMinMhz }.let { if (it < 0) lowestLvl else it }.coerceAtLeast(maxLvl)
 
-            sb.appendLine("chmod 0664 $kgsl/thermal_pwrlevel $kgsl/throttling $kgsl/min_pwrlevel $kgsl/max_pwrlevel $kgsl/default_pwrlevel $kgsl/max_gpuclk $kgsl/devfreq/min_freq $kgsl/devfreq/max_freq 2>/dev/null || true")
-            sb.appendLine("printf '0' > $kgsl/thermal_pwrlevel 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$minLvl' > $kgsl/min_pwrlevel 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$maxLvl' > $kgsl/max_pwrlevel 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$maxLvl' > $kgsl/default_pwrlevel 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$maxHz' > $kgsl/max_gpuclk 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$maxHz' > $kgsl/devfreq/max_freq 2>/dev/null || true")
-            sb.appendLine("printf '%s' '$minHz' > $kgsl/devfreq/min_freq 2>/dev/null || true")
-            if (spec.gpuForceOn) {
-                sb.appendLine("printf '0' > $kgsl/throttling 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/bus_split 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/force_clk_on 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/force_no_nap 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/force_bus_on 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/force_rail_on 2>/dev/null || true")
-                sb.appendLine("printf '3' > $kgsl/devfreq/adrenoboost 2>/dev/null || true")
-            } else {
-                sb.appendLine("printf '0' > $kgsl/force_clk_on 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/force_no_nap 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/force_bus_on 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/force_rail_on 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/bus_split 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/devfreq/adrenoboost 2>/dev/null || true")
+                sb.appendLine("chmod 0664 $kgsl/thermal_pwrlevel $kgsl/throttling $kgsl/min_pwrlevel $kgsl/max_pwrlevel $kgsl/default_pwrlevel $kgsl/max_gpuclk $kgsl/force_no_nap $kgsl/devfreq/governor $kgsl/devfreq/min_freq $kgsl/devfreq/max_freq 2>/dev/null || true")
+                sb.appendLine("printf '0' > $kgsl/thermal_pwrlevel 2>/dev/null || true")
+                // Widen pwrlevel & devfreq bounds FIRST so kernel KGSL never rejects transitions with -EINVAL
+                sb.appendLine("printf '%s' '$lowestLvl' > $kgsl/min_pwrlevel 2>/dev/null || true")
+                sb.appendLine("printf '0' > $kgsl/max_pwrlevel 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$maxLvl' > $kgsl/max_pwrlevel 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$minLvl' > $kgsl/min_pwrlevel 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$maxLvl' > $kgsl/default_pwrlevel 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$hwMaxHz' > $kgsl/max_gpuclk 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$hwMaxHz' > $kgsl/devfreq/max_freq 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$hwMinHz' > $kgsl/devfreq/min_freq 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$maxHz' > $kgsl/max_gpuclk 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$maxHz' > $kgsl/devfreq/max_freq 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$minHz' > $kgsl/devfreq/min_freq 2>/dev/null || true")
+                if (spec.gpuForceOn) {
+                    sb.appendLine("printf '0' > $kgsl/throttling 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/bus_split 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/force_clk_on 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/force_no_nap 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/force_bus_on 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/force_rail_on 2>/dev/null || true")
+                    sb.appendLine("printf '3' > $kgsl/devfreq/adrenoboost 2>/dev/null || true")
+                } else {
+                    sb.appendLine("printf '0' > $kgsl/force_clk_on 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_no_nap 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_bus_on 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_rail_on 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/bus_split 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/throttling 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/devfreq/adrenoboost 2>/dev/null || true")
+                }
+            } else if (gpuState.devfreqPath.isNotEmpty()) {
+                val df = gpuState.devfreqPath
+                val boost = if (spec.gpuForceOn) "1" else "0"
+                sb.appendLine("printf '%s' '$boost' > /sys/module/ged/parameters/ged_boost_enable 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$boost' > /sys/module/ged/parameters/gpu_boost_enable 2>/dev/null || true")
+                sb.appendLine("printf '%s' '$boost' > /sys/module/ged/parameters/gx_boost_on 2>/dev/null || true")
+                sb.appendLine("chmod 0664 $df/min_freq $df/max_freq 2>/dev/null || true")
+                sb.appendLine("RAW_MAX=${'$'}(cat $df/available_frequencies 2>/dev/null | tr ' ' '\\n' | sort -nr | head -n 1)")
+                sb.appendLine("SCALE=1000000; [ -n \"${'$'}RAW_MAX\" ] && [ \"${'$'}RAW_MAX\" -lt 10000000 ] 2>/dev/null && SCALE=1000")
+                sb.appendLine("MIN_F=${'$'}(( ${spec.gpuMinMhz.coerceAtLeast(gpuState.hwMinMhz)} * SCALE ))")
+                sb.appendLine("MAX_F=${'$'}(( ${spec.gpuMaxMhz.coerceAtLeast(spec.gpuMinMhz)} * SCALE ))")
+                sb.appendLine("printf '%s' \"${'$'}MAX_F\" > $df/max_freq 2>/dev/null || true")
+                sb.appendLine("printf '%s' \"${'$'}MIN_F\" > $df/min_freq 2>/dev/null || true")
+                sb.appendLine("printf '%s' \"${'$'}MAX_F\" > $df/max_freq 2>/dev/null || true")
             }
         }
 
@@ -733,6 +893,7 @@ object HardwareTuner {
             } else {
                 appendThermalRestoreCommands(sb)
             }
+            appendManualStateMarker(sb, manualCpuGpu = _manualActive.value, manualThermal = enable)
             Shell.cmd(sb.toString()).exec()
             _thermalBypassActive.value = enable
             _thermalCutoffTripped.value = false
@@ -768,14 +929,46 @@ object HardwareTuner {
             if (g.available && g.availFreqsMhz.isNotEmpty()) {
                 val halfMhz = (g.hwMaxMhz / 2).coerceAtLeast(g.hwMinMhz)
                 val safeMhz = g.availFreqsMhz.lastOrNull { it <= halfMhz } ?: g.hwMinMhz
-                val kgsl = "/sys/class/kgsl/kgsl-3d0"
-                sb.appendLine("chmod 0664 $kgsl/throttling $kgsl/min_pwrlevel $kgsl/max_pwrlevel $kgsl/max_gpuclk $kgsl/devfreq/min_freq $kgsl/devfreq/max_freq 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/force_clk_on 2>/dev/null || true")
-                sb.appendLine("printf '0' > $kgsl/force_no_nap 2>/dev/null || true")
-                sb.appendLine("printf '1' > $kgsl/throttling 2>/dev/null || true")
-                sb.appendLine("printf '%s' '${g.hwMinMhz.toLong() * 1_000_000L}' > $kgsl/devfreq/min_freq 2>/dev/null || true")
-                sb.appendLine("printf '%s' '${safeMhz.toLong() * 1_000_000L}' > $kgsl/devfreq/max_freq 2>/dev/null || true")
+                if (g.vendor == "Adreno") {
+                    val kgsl = StrVault.s(StrVault.SYS_KGSL)
+                    val descFreqs = g.availFreqsMhz.sortedDescending()
+                    val lowestLvl = (descFreqs.size - 1).coerceAtLeast(0)
+                    val safeLvl = descFreqs.indexOfFirst { it <= safeMhz }.let { if (it < 0) lowestLvl else it }
+                    val hwMinHz = g.hwMinMhz.toLong() * 1_000_000L
+                    val safeHz = safeMhz.toLong() * 1_000_000L
+                    sb.appendLine("chmod 0664 $kgsl/thermal_pwrlevel $kgsl/throttling $kgsl/min_pwrlevel $kgsl/max_pwrlevel $kgsl/default_pwrlevel $kgsl/max_gpuclk $kgsl/force_no_nap $kgsl/devfreq/governor $kgsl/devfreq/min_freq $kgsl/devfreq/max_freq 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_clk_on 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_bus_on 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_rail_on 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/force_no_nap 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/bus_split 2>/dev/null || true")
+                    sb.appendLine("printf '1' > $kgsl/throttling 2>/dev/null || true")
+                    sb.appendLine("printf '0' > $kgsl/devfreq/adrenoboost 2>/dev/null || true")
+                    sb.appendLine("printf 'msm-adreno-tz' > $kgsl/devfreq/governor 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$lowestLvl' > $kgsl/min_pwrlevel 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$safeLvl' > $kgsl/max_pwrlevel 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$lowestLvl' > $kgsl/default_pwrlevel 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$hwMinHz' > $kgsl/devfreq/min_freq 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$safeHz' > $kgsl/max_gpuclk 2>/dev/null || true")
+                    sb.appendLine("printf '%s' '$safeHz' > $kgsl/devfreq/max_freq 2>/dev/null || true")
+                } else {
+                    sb.appendLine("printf -- '-1' > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null || true")
+                    sb.appendLine("printf '0' > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null || true")
+                    sb.appendLine("printf '0' > /sys/module/ged/parameters/ged_boost_enable 2>/dev/null || true")
+                    sb.appendLine("printf '0' > /sys/module/ged/parameters/gpu_boost_enable 2>/dev/null || true")
+                    sb.appendLine("printf '0' > /sys/module/ged/parameters/gx_boost_on 2>/dev/null || true")
+                    if (g.devfreqPath.isNotEmpty()) {
+                        val df = g.devfreqPath
+                        sb.appendLine("chmod 0664 $df/governor $df/min_freq $df/max_freq 2>/dev/null || true")
+                        sb.appendLine("printf 'simple_ondemand' > $df/governor 2>/dev/null || true")
+                        sb.appendLine("RAW_MAX=${'$'}(cat $df/available_frequencies 2>/dev/null | tr ' ' '\\n' | sort -nr | head -n 1)")
+                        sb.appendLine("SCALE=1000000; [ -n \"${'$'}RAW_MAX\" ] && [ \"${'$'}RAW_MAX\" -lt 10000000 ] 2>/dev/null && SCALE=1000")
+                        sb.appendLine("printf '%s' \"${'$'}(( ${g.hwMinMhz} * SCALE ))\" > $df/min_freq 2>/dev/null || true")
+                        sb.appendLine("printf '%s' \"${'$'}(( $safeMhz * SCALE ))\" > $df/max_freq 2>/dev/null || true")
+                    }
+                }
             }
+            appendManualStateMarker(sb, manualCpuGpu = false, manualThermal = false)
             Shell.cmd(sb.toString()).exec()
             ActivityLog.add("SAFETY", "Emergency thermal cutoff at ${String.format(Locale.US, "%.1f", peakC)}°C (limit ${cutoffC}°C)! Restored thermals & halved clocks.")
         }
@@ -898,11 +1091,18 @@ object HardwareTuner {
     suspend fun applyDisplayRefreshRate(hz: Int): Boolean = withContext(Dispatchers.IO) {
         ioMutex.withLock {
             if (hz <= 0) {
+                val maxHz = _hwState.value.supportedDisplayModes.maxOfOrNull { it.hz } ?: 0
+                val peakCmd = if (maxHz > 0) {
+                    "settings put system peak_refresh_rate ${maxHz}.0 2>/dev/null || true"
+                } else {
+                    "settings delete system peak_refresh_rate 2>/dev/null || true"
+                }
                 Shell.cmd("""
                     settings delete system min_refresh_rate 2>/dev/null || true
                     settings delete system user_refresh_rate 2>/dev/null || true
-                    settings put system peak_refresh_rate 144.0 2>/dev/null || true
+                    $peakCmd
                     settings put global vivo_screen_refresh_rate_mode 1 2>/dev/null || true
+                    cmd display set-match-content-frame-rate-pref 1 2>/dev/null || true
                     cmd display clear-user-preferred-display-mode 2>/dev/null || true
                     service call SurfaceFlinger 1035 i32 -1 >/dev/null 2>&1 || true
                 """.trimIndent()).exec()
@@ -1013,14 +1213,21 @@ object HardwareTuner {
                   [ -n "${'$'}imin" ] && printf '%s' "${'$'}imin" > "${'$'}p/scaling_min_freq" 2>/dev/null || true
                 done
             """.trimIndent())
-            // 4. Restore GPU KGSL, CPU cores & cpusets
+            // 4. Restore GPU, CPU cores & cpusets
             appendGpuRestoreCommands(sb)
             appendCoreAndCpusetRestoreCommands(sb)
+            sb.appendLine("rm -f $MANUAL_STATE_ENV 2>/dev/null || true")
             // 5. Restore display refresh rate to Auto & saturation to 1.0
+            val maxHz = _hwState.value.supportedDisplayModes.maxOfOrNull { it.hz } ?: 0
             sb.appendLine("settings delete system min_refresh_rate 2>/dev/null || true")
             sb.appendLine("settings delete system user_refresh_rate 2>/dev/null || true")
-            sb.appendLine("settings put system peak_refresh_rate 144.0 2>/dev/null || true")
+            if (maxHz > 0) {
+                sb.appendLine("settings put system peak_refresh_rate ${maxHz}.0 2>/dev/null || true")
+            } else {
+                sb.appendLine("settings delete system peak_refresh_rate 2>/dev/null || true")
+            }
             sb.appendLine("settings put global vivo_screen_refresh_rate_mode 1 2>/dev/null || true")
+            sb.appendLine("cmd display set-match-content-frame-rate-pref 1 2>/dev/null || true")
             sb.appendLine("cmd display clear-user-preferred-display-mode 2>/dev/null || true")
             sb.appendLine("service call SurfaceFlinger 1035 i32 -1 >/dev/null 2>&1 || true")
             sb.appendLine("service call SurfaceFlinger 1022 f 1.00 >/dev/null 2>&1 || true")
@@ -1170,10 +1377,11 @@ object HardwareTuner {
             done
             [ -e /sys/rsc/fas/fla_enable ] && chmod 0664 /sys/rsc/fas/fla_enable 2>/dev/null && printf '1' > /sys/rsc/fas/fla_enable 2>/dev/null || true
             [ -e /sys/rsc/fas/fas_mem/enable ] && chmod 0664 /sys/rsc/fas/fas_mem/enable 2>/dev/null && printf '1' > /sys/rsc/fas/fas_mem/enable 2>/dev/null || true
+            [ -e /sys/rsc/fas/fas_gc_freq_limit ] && chmod 0664 /sys/rsc/fas/fas_gc_freq_limit 2>/dev/null && printf '1' > /sys/rsc/fas/fas_gc_freq_limit 2>/dev/null || true
             [ -e /sys/rsc/cpucap_notif ] && chmod 0664 /sys/rsc/cpucap_notif 2>/dev/null && printf '1' > /sys/rsc/cpucap_notif 2>/dev/null || true
-            for svc in $THERMAL_SVC_LIST; do
+            for svc in $THERMAL_SVC_LIST $VIVO_PERF_KEEPALIVE_SVCS; do
               st=${'$'}(getprop "init.svc.${'$'}svc" 2>/dev/null)
-              [ -n "${'$'}st" ] && start "${'$'}svc" 2>/dev/null || true
+              [ "${'$'}st" = "stopped" ] && start "${'$'}svc" 2>/dev/null || true
             done
             settings put system vivo_gamethermal_switch 1 2>/dev/null || true
         """.trimIndent())
@@ -1203,6 +1411,24 @@ object HardwareTuner {
               [ -n "${'$'}gmax" ] && printf '%s' "${'$'}gmax" > "${'$'}K/max_gpuclk" 2>/dev/null || true
               [ -n "${'$'}gmin" ] && printf '%s' "${'$'}gmin" > "${'$'}K/devfreq/min_freq" 2>/dev/null || true
               [ -n "${'$'}gmax" ] && printf '%s' "${'$'}gmax" > "${'$'}K/devfreq/max_freq" 2>/dev/null || true
+            else
+              printf -- '-1' > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null || true
+              printf '0' > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null || true
+              printf '0' > /sys/module/ged/parameters/ged_boost_enable 2>/dev/null || true
+              printf '0' > /sys/module/ged/parameters/gpu_boost_enable 2>/dev/null || true
+              printf '0' > /sys/module/ged/parameters/gx_boost_on 2>/dev/null || true
+              for md in /sys/class/devfreq/*mali* /sys/class/devfreq/*gpu* /sys/class/devfreq/*gpufreq*; do
+                case "${'$'}{md##*/}" in *gpubw*) continue ;; esac
+                if [ -d "${'$'}md" ] && [ -f "${'$'}md/available_frequencies" ]; then
+                  chmod 0664 "${'$'}md/governor" "${'$'}md/min_freq" "${'$'}md/max_freq" 2>/dev/null || true
+                  printf 'simple_ondemand' > "${'$'}md/governor" 2>/dev/null || true
+                  gmax=${'$'}(cat "${'$'}md/available_frequencies" 2>/dev/null | tr ' ' '\n' | sort -nr | head -n 1)
+                  gmin=${'$'}(cat "${'$'}md/available_frequencies" 2>/dev/null | tr ' ' '\n' | sort -n | grep -E '^[0-9]+' | head -n 1)
+                  [ -n "${'$'}gmin" ] && printf '%s' "${'$'}gmin" > "${'$'}md/min_freq" 2>/dev/null || true
+                  [ -n "${'$'}gmax" ] && printf '%s' "${'$'}gmax" > "${'$'}md/max_freq" 2>/dev/null || true
+                  break
+                fi
+              done
             fi
         """.trimIndent())
     }

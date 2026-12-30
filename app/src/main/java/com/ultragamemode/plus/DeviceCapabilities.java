@@ -212,16 +212,16 @@ public final class DeviceCapabilities {
                 || socUp.contains("SM8750") || socUp.contains("SM8850")
                 || socUp.contains("MT6985") || socUp.contains("MT6989") || socUp.contains("MT6991");
 
-        // Direct Power / Bypass Charging hardware node or vendor prop check
-        boolean hasDirectDriveNode = new File(StrVault.s(StrVault.SYS_DISABLE_CHARGE)).exists();
-        boolean hasBypassCharge = hasDirectDriveNode
-                || new File(StrVault.s(StrVault.SYS_BYPASS_FLAG)).exists()
-                || new File("/sys/class/power_supply/battery/input_suspend").exists()
-                || new File("/sys/class/power_supply/battery/charging_enabled").exists()
-                || new File("/sys/class/power_supply/battery/battery_charging_enabled").exists()
+        // Direct Power / Bypass Charging hardware node or vendor prop check (prioritizing Vivo game_bypass_charge_flag)
+        boolean hasDirectDriveNode = new File(StrVault.s(StrVault.SYS_BYPASS_FLAG)).exists()
+                || new File(StrVault.s(StrVault.SYS_DISABLE_CHARGE)).exists()
                 || "1".equals(prop("ro.vivo.game_bypass_charge_support", ""))
                 || "1".equals(prop(StrVault.s(StrVault.PROP_GAME_BYPASS_SUP), ""))
                 || "1".equals(prop(StrVault.s(StrVault.PROP_ALL_BYPASS_SUP), ""));
+        boolean hasBypassCharge = hasDirectDriveNode
+                || new File("/sys/class/power_supply/battery/input_suspend").exists()
+                || new File("/sys/class/power_supply/battery/charging_enabled").exists()
+                || new File("/sys/class/power_supply/battery/battery_charging_enabled").exists();
 
         // High touch sampling rate hardware (Vivo TouchScreenManager / VTS)
         boolean hasTouchBoost = classExists("com.vivo.framework.touchscreen.TouchScreenManager")

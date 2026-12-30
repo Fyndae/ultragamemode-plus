@@ -69,6 +69,7 @@ fun SettingsScreen(
     val showActivityLog = remember { mutableStateOf(false) }
     val showFpsStats = remember { mutableStateOf(false) }
     val showLangDialog = remember { mutableStateOf(false) }
+    val showFullCleanupDialog = remember { mutableStateOf(false) }
 
     val langOptions = listOf(
         LocaleHelper.TAG_SYSTEM to stringResource(R.string.lang_system),
@@ -305,8 +306,15 @@ fun SettingsScreen(
                     title = stringResource(R.string.reset_all_title),
                     summary = stringResource(R.string.reset_all_summary),
                     badge = stringResource(R.string.action_reset),
-                    badgeColor = UltraPalette.overdrive(isDark),
+                    badgeColor = UltraPalette.warn(isDark),
                     onClick = { state.resetAll() }
+                )
+                UltraActionRow(
+                    title = stringResource(R.string.full_cleanup_title),
+                    summary = stringResource(R.string.full_cleanup_summary),
+                    badge = stringResource(R.string.action_clean),
+                    badgeColor = UltraPalette.overdrive(isDark),
+                    onClick = { showFullCleanupDialog.value = true }
                 )
             }
         }
@@ -563,6 +571,39 @@ fun SettingsScreen(
                 ) {
                     Text(stringResource(R.string.action_close), color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+
+    SuperDialog(
+        title = stringResource(R.string.full_cleanup_dlg_title),
+        summary = stringResource(R.string.full_cleanup_dlg_body),
+        show = showFullCleanupDialog,
+        onDismissRequest = { showFullCleanupDialog.value = false }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { showFullCleanupDialog.value = false },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(stringResource(R.string.action_close), color = UltraPalette.title(isDark))
+            }
+            Button(
+                onClick = {
+                    showFullCleanupDialog.value = false
+                    state.fullCleanupAndRevertAll()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColorsPrimary()
+            ) {
+                Text(
+                    stringResource(R.string.full_cleanup_confirm_btn),
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

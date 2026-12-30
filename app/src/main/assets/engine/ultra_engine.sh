@@ -1,16 +1,12 @@
 #!/system/bin/sh
 # ==============================================================================
-# Ultra Game Mode+ v10.1 Ultimate — Auto-Triggered Hardware & GPU Engine
+# Ultra Game Mode+ v10.4 Ultimate — Auto-Triggered Hardware & GPU Engine
 # Author: Rakibul Islam Rifat / Black Rose | OriginOS 4/5/6/7 | Snapdragon & Dimensity
 #
 # AUTO-LIFECYCLE:
 #  - Auto-starts strictly when an Ultra Game Mode app starts (is_game_mode=1)
+#  - Enforces real CPU/GPU (CFG_THERMAL_CUTOFF_C, default 90C, max 95C) + Battery (46C) cutoff with hysteresis
 #  - Restores 100% stock hardware state, clears temporary GPU props, and EXITS outside games
-#
-# SIDEBAR-SYNCED MODES:
-#  - Battery Saver -> ~58% CPU / ~55% GPU cap, stock thermals
-#  - Balanced      -> 100% stock dynamic clocks & thermals (untouched if never boosted; fully restored after MONSTER+)
-#  - MONSTER+      -> Full unthrottled performance (Thermal Control disabled -> zero CPU/GPU drops)
 # ==============================================================================
 
 export PATH="$PATH:/system/bin:/vendor/bin:/data/adb/ksu/bin:/data/adb/magisk:/data/adb/ap/bin"
@@ -20,7 +16,9 @@ STATUS_FILE="/data/local/tmp/ugm_telemetry.txt"
 PIDFILE="/data/local/tmp/ugm_engine.pid"
 STOCK_DIR="/data/local/tmp/ugm_stock_caps"
 HW_CACHE="/data/local/tmp/ugm_hw_cache.env"
-HW_CACHE_VER="903"
+HW_CACHE_VER="1040"
+MANUAL_ENV="/data/local/tmp/ugm_manual_active.env"
+DS_STATE_FILE="/data/local/tmp/ugm_last_ds"
 
 CPU_BASE="/sys/devices/system/cpu/cpufreq"
 MSM_PERF="/sys/kernel/msm_performance/parameters/cpu_max_freq"
@@ -41,7 +39,7 @@ CE_PROF_DIR="/data/data/com.vivo.gamecube/profiles"
 # Never die on SIGHUP when launched detached from su/setsid
 trap '' HUP
 
-if [ "$1" != "--sync-only" ] && [ "$1" != "--sync-whitelists" ]; then
+if [ "$1" != "--sync-only" ] && [ "$1" != "--sync-whitelists" ] && [ "$1" != "--full-cleanup" ]; then
     if [ -f "$PIDFILE" ]; then
         OLD_PID=""
         read -r OLD_PID < "$PIDFILE" 2>/dev/null
@@ -66,7 +64,7 @@ set_prop() {
             resetprop -d "$1" 2>/dev/null || resetprop --delete "$1" 2>/dev/null
         fi
     else
-        [ -n "$2" ] && setprop "$1" "$2" 2>/dev/null
+        [ -n "$2" ] && setprop "$1" "$2" 2>/dev/null || setprop "$1" "" 2>/dev/null
     fi
 }
 
@@ -115,6 +113,7 @@ CFG_DDR_BUS_MAX=1
 CFG_UFS_TURBO=1
 CFG_GAME_PRIO_BOOST=1
 CFG_THERMAL_BYPASS=1
+CFG_THERMAL_CUTOFF_C=90
 CFG_RAM_CLEAN_LAUNCH=0
 CFG_GPU_OVERRIDE=1
 CFG_GPU_PRESET="balanced"
@@ -134,8 +133,17 @@ CFG_SR_ENABLE=1
 CFG_VAA_ENABLE=1
 CFG_NATIVE_RT_ONLY=0
 
+sanitize_cutoff_c() {
+    case "$CFG_THERMAL_CUTOFF_C" in
+        ''|*[!0-9]*) CFG_THERMAL_CUTOFF_C=90 ;;
+    esac
+    [ "$CFG_THERMAL_CUTOFF_C" -lt 80 ] && CFG_THERMAL_CUTOFF_C=80
+    [ "$CFG_THERMAL_CUTOFF_C" -gt 95 ] && CFG_THERMAL_CUTOFF_C=95
+}
+
 load_config() {
     [ -f "$CFG_FILE" ] && . "$CFG_FILE" 2>/dev/null
+    sanitize_cutoff_c
 }
 
 # ==============================================================================
@@ -148,7 +156,7 @@ if [ -f "$HW_CACHE" ]; then
     CACHED_VER=""
     CACHED_BOOT=""
     . "$HW_CACHE" 2>/dev/null
-    if [ "$CACHED_VER" = "$HW_CACHE_VER" ] && [ -n "$BOOT_ID" ] && [ "$CACHED_BOOT" = "$BOOT_ID" ] && [ -n "$POLICIES" ]; then
+    if [ "$CACHED_VER" = "$HW_CACHE_VER" ] && [ -n "$BOOT_ID" ] && [ "$CACHED_BOOT" = "$BOOT_ID" ] && [ -n "$POLICIES" ] && [ -f "$STOCK_DIR/.ready" ]; then
         CACHE_OK=1
     fi
 fi
@@ -242,6 +250,7 @@ if [ "$CACHE_OK" != "1" ]; then
         [ "$GPU_STOCK_GOV" = "performance" ] && GPU_STOCK_GOV="msm-adreno-tz"
     else
         for d in /sys/class/devfreq/*mali* /sys/class/devfreq/*gpu* /sys/class/devfreq/*gpufreq*; do
+            case "${d##*/}" in *gpubw*) continue ;; esac
             if [ -d "$d" ] && [ -f "$d/available_frequencies" ]; then
                 GPU_VENDOR="MediaTek"
                 GPU_DEVFREQ="$d"
@@ -349,7 +358,7 @@ if [ "$CACHE_OK" != "1" ]; then
         [ -d "$tz" ] || continue
         ztype_l=""
         read -r ztype_l < "$tz/type" 2>/dev/null
-        case "$ztype_l" in *cpu*|*tsens*|*soc*|*mtktscpu*) CPU_TEMP_ZONES="$CPU_TEMP_ZONES $tz/temp" ;; esac
+        case "$ztype_l" in *cpu*|*tsens*|*soc*|*mtktscpu*|*gpu*|*gpuss*) CPU_TEMP_ZONES="$CPU_TEMP_ZONES $tz/temp" ;; esac
         [ -f "$tz/mode" ] || continue
         case "$ztype_l" in
             *batt*|*chg*|*charge*|*vbat*|*ibat*|*usb*|*flash*|*modem*|*mdmss*|*pa*|*wls*|*qgauge*) continue ;;
@@ -374,24 +383,43 @@ if [ "$CACHE_OK" != "1" ]; then
         [ "$matched" = "1" ] && SOFT_ZONES="$SOFT_ZONES $tz/mode"
     done
 
-    # Discover ALL thermal & frequency-limiting services present on this ROM (QCOM & MediaTek)
+    # Discover thermal daemons ONLY (NEVER stop Vivo vdtf / vivoperfservice / vivosymphony / perfservice on OriginOS 7!)
     THERMAL_SVCS=""
     for svc in \
-        thermal-engine vendor.thermal-engine vendor.thermal-hal vendor.thermal-hal-2-0 \
-        vendor.qti-thermal qti_thermal thermal_manager thermal thermald thermalloadalgod thermal_core mtk_thermal \
-        vdtf vivo-vdtf-service vendor.vivoperfservice vivo-vperf-hal-1-0 vendor.vivosymphonyservice \
-        vendor.perfservice poweropt-service; do
+        thermal-engine vendor.thermal-engine thermal-engine-v2 vendor.thermal-engine-v2 \
+        vendor.thermal-hal vendor.thermal-hal-2-0 \
+        vendor.qti-thermal qti_thermal thermal_manager thermal thermald mi_thermald \
+        thermalloadalgod thermal_core mtk_thermal poweropt-service; do
         st=$(getprop "init.svc.$svc" 2>/dev/null)
         [ -n "$st" ] && THERMAL_SVCS="$THERMAL_SVCS $svc"
     done
 
-    STOCK_FLA=""; STOCK_FAS=""; STOCK_FAS_MEM=""
-    read -r STOCK_FLA < "$FAS_DIR/fla_enable" 2>/dev/null
+    STOCK_FLA=""; STOCK_FAS=""; STOCK_FAS_MEM=""; STOCK_FAS_GC_LIMIT=""
+    STOCK_SCHED_BOOST="0"; STOCK_SWAPPINESS="100"; STOCK_VFS_PRESSURE="100"
+    if [ ! -f "/data/local/tmp/ugm_hw_dirty" ] && [ ! -f "$MANUAL_ENV" ]; then
+        read -r STOCK_FLA < "$FAS_DIR/fla_enable" 2>/dev/null
+        read -r STOCK_FAS < "$FAS_DIR/enable" 2>/dev/null
+        read -r STOCK_FAS_MEM < "$FAS_DIR/fas_mem/enable" 2>/dev/null
+        read -r STOCK_FAS_GC_LIMIT < "$FAS_DIR/fas_gc_freq_limit" 2>/dev/null
+        read -r STOCK_SCHED_BOOST < /proc/sys/kernel/sched_boost 2>/dev/null
+        read -r STOCK_SWAPPINESS < /proc/sys/vm/swappiness 2>/dev/null
+        read -r STOCK_VFS_PRESSURE < /proc/sys/vm/vfs_cache_pressure 2>/dev/null
+        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
+            [ -d "$q" ] || continue
+            bdev="${q%/queue}"; bdev="${bdev##*/}"
+            v=""; read -r v < "$q/iostats" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.iostats"
+            v=""; read -r v < "$q/read_ahead_kb" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.ra"
+            v=""; read -r v < "$q/nr_requests" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.nr"
+        done
+    fi
     [ -z "$STOCK_FLA" ] && STOCK_FLA="1"
-    read -r STOCK_FAS < "$FAS_DIR/enable" 2>/dev/null
     [ -z "$STOCK_FAS" ] && STOCK_FAS="0"
-    read -r STOCK_FAS_MEM < "$FAS_DIR/fas_mem/enable" 2>/dev/null
     [ -z "$STOCK_FAS_MEM" ] && STOCK_FAS_MEM="1"
+    [ -z "$STOCK_FAS_GC_LIMIT" ] && STOCK_FAS_GC_LIMIT="1"
+    [ -z "$STOCK_SCHED_BOOST" ] && STOCK_SCHED_BOOST="0"
+    [ -z "$STOCK_SWAPPINESS" ] && STOCK_SWAPPINESS="100"
+    [ -z "$STOCK_VFS_PRESSURE" ] && STOCK_VFS_PRESSURE="100"
+    printf "1" > "$STOCK_DIR/.ready" 2>/dev/null
 
     # Persist hardware cache for this boot (<15ms reload on next game launch!)
     {
@@ -427,33 +455,52 @@ if [ "$CACHE_OK" != "1" ]; then
         printf "STOCK_FLA='%s'\n" "$STOCK_FLA"
         printf "STOCK_FAS='%s'\n" "$STOCK_FAS"
         printf "STOCK_FAS_MEM='%s'\n" "$STOCK_FAS_MEM"
+        printf "STOCK_FAS_GC_LIMIT='%s'\n" "$STOCK_FAS_GC_LIMIT"
+        printf "STOCK_SCHED_BOOST='%s'\n" "$STOCK_SCHED_BOOST"
+        printf "STOCK_SWAPPINESS='%s'\n" "$STOCK_SWAPPINESS"
+        printf "STOCK_VFS_PRESSURE='%s'\n" "$STOCK_VFS_PRESSURE"
     } > "${HW_CACHE}.tmp" 2>/dev/null
     mv -f "${HW_CACHE}.tmp" "$HW_CACHE" 2>/dev/null
     chmod 0644 "$HW_CACHE" 2>/dev/null
 fi
 
 apply_capability_props() {
-    [ "$CFG_MONSTER_3MODE" = "1" ] && {
+    if [ "$CFG_MONSTER_3MODE" = "1" ]; then
         set_prop ro.vivo.support_monster_plus true
         set_prop ro.vivo.support_monster_plus_combine true
-    }
+    fi
     set_prop persist.vivo.gamecube.support_fps 1
-    [ "$CFG_KPL_SKIN" = "1" ] && set_prop persist.vivo.gamecube.kpl.support 1
+    if [ "$CFG_KPL_SKIN" = "1" ]; then
+        set_prop persist.vivo.gamecube.kpl.support 1
+    else
+        set_prop persist.vivo.gamecube.kpl.support ""
+    fi
     if [ "$CFG_BYPASS_CHARGE" = "1" ] && { [ "$HAS_BYPASS_HW" = "1" ] || [ "$CFG_COMPAT_BYPASS" = "1" ]; }; then
         set_prop persist.vivo.game_bypass_charge_support 1
         set_prop persist.vivo.all_bypass_charge_support 1
+    else
+        set_prop persist.vivo.game_bypass_charge_support ""
+        set_prop persist.vivo.all_bypass_charge_support ""
     fi
     set_prop persist.sys.supportvivosync 1
     if [ "$CFG_MEMC_ENABLE" = "1" ] && { [ "$HAS_QCHIP" = "1" ] || [ "$CFG_COMPAT_BYPASS" = "1" ]; }; then
         set_prop sys.game.memc.sw.enable 1
+    else
+        set_prop sys.game.memc.sw.enable ""
     fi
     if [ "$CFG_SR_ENABLE" = "1" ] && { [ "$HAS_QCHIP" = "1" ] || [ "$CFG_COMPAT_BYPASS" = "1" ]; }; then
         set_prop sys.game.vsr.pp.enable 1
+    else
+        set_prop sys.game.vsr.pp.enable ""
     fi
     if [ "$CFG_VAA_ENABLE" = "1" ] && { [ "$HAS_QCHIP" = "1" ] || [ "$GPU_VENDOR" = "Adreno" ] || [ "$CFG_COMPAT_BYPASS" = "1" ]; }; then
         set_prop sys.game.vaa.gles.enable 1
         set_prop sys.game.vaa.vivo.enable 1
         set_prop sys.game.vaa.vulkan.enable 1
+    else
+        set_prop sys.game.vaa.gles.enable ""
+        set_prop sys.game.vaa.vivo.enable ""
+        set_prop sys.game.vaa.vulkan.enable ""
     fi
     if [ "$CFG_NATIVE_RT_ONLY" = "1" ]; then
         set_prop sys.game.xpq.gles.enable 1
@@ -486,6 +533,18 @@ read_selected_games() {
     fi
 }
 
+is_native_xpq_safe_pkg() {
+    case "$1" in
+        com.tencent.tmgp.codev|com.hypergryph.endfield|com.miHoYo.Yuanshen|\
+        com.miHoYo.ys.bilibili|com.miHoYo.yuanshencb|com.miHoYo.GenshinImpact|\
+        com.tencent.mf.uam|com.proximabeta.mf.uamo|com.tencent.tmgp.dfm|\
+        com.garena.game.df|com.proxima.dfm|com.netease.l22|com.netease.l22.vivo|\
+        com.netease.nsh|com.netease.nsh.vivo|com.kurogame.mingchao|\
+        com.kurogame.wutheringwaves.global) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 sync_selected_whitelists_and_profiles() {
     settings put global game_memc_vsr_mutex_apps "" 2>/dev/null
     settings put global xpq_conflict_list_apps "" 2>/dev/null
@@ -501,9 +560,27 @@ sync_selected_whitelists_and_profiles() {
     [ -z "$SEL_PKGS" ] && return 0
 
     for WL_KEY in vaa_whitelist_apps vsr_whitelist_apps xpq_whitelist_apps; do
-        [ "$WL_KEY" = "vaa_whitelist_apps" ] && [ "$CFG_VAA_ENABLE" != "1" ] && continue
-        [ "$WL_KEY" = "vsr_whitelist_apps" ] && [ "$CFG_SR_ENABLE" != "1" ] && continue
-        [ "$WL_KEY" = "xpq_whitelist_apps" ] && [ "$CFG_NATIVE_RT_ONLY" != "1" ] && continue
+        if [ "$WL_KEY" = "vaa_whitelist_apps" ] && [ "$CFG_VAA_ENABLE" != "1" ]; then
+            settings put global vaa_whitelist_apps "" 2>/dev/null
+            continue
+        fi
+        if [ "$WL_KEY" = "vsr_whitelist_apps" ] && [ "$CFG_SR_ENABLE" != "1" ]; then
+            settings put global vsr_whitelist_apps "" 2>/dev/null
+            continue
+        fi
+        if [ "$WL_KEY" = "xpq_whitelist_apps" ]; then
+            [ "$CFG_NATIVE_RT_ONLY" != "1" ] && continue
+            NEW_XPQ=""
+            for PKG in $SEL_PKGS; do
+                if is_native_xpq_safe_pkg "$PKG"; then
+                    if [ -n "$NEW_XPQ" ]; then NEW_XPQ="${NEW_XPQ};${PKG}"; else NEW_XPQ="$PKG"; fi
+                fi
+            done
+            CUR_XPQ=$(settings get global xpq_whitelist_apps 2>/dev/null | tr -d '\r\n')
+            [ "$CUR_XPQ" = "null" ] && CUR_XPQ=""
+            [ "$NEW_XPQ" != "$CUR_XPQ" ] && settings put global xpq_whitelist_apps "$NEW_XPQ" 2>/dev/null
+            continue
+        fi
         CUR=$(settings get global "$WL_KEY" 2>/dev/null | tr -d '\r\n')
         [ "$CUR" = "null" ] && CUR=""
         NEW="$CUR"
@@ -533,6 +610,10 @@ sync_selected_whitelists_and_profiles() {
                 chcon u:object_r:vendor_qspmhal_data_file:s0 "/data/vendor/gaming/${PKG}-gpu" 2>/dev/null || restorecon "/data/vendor/gaming/${PKG}-gpu" 2>/dev/null
             fi
         done
+    elif [ "$CFG_GPU_OVERRIDE" != "1" ] && [ -d /data/vendor/gaming ]; then
+        for PKG in $SEL_PKGS; do
+            rm -f "/data/vendor/gaming/${PKG}-gpu" 2>/dev/null
+        done
     fi
 }
 
@@ -540,14 +621,23 @@ sync_selected_whitelists_and_profiles() {
 # 2. Ultra-Fast Batched Hardware Control Primitives (<200ms Transitions!)
 # ==============================================================================
 is_screen_on() {
+    found_bl=0
     for bl in /sys/class/backlight/*/brightness; do
         [ -f "$bl" ] || continue
+        found_bl=1
         val=""
         read -r val < "$bl" 2>/dev/null
         [ -n "$val" ] && [ "$val" -gt 0 ] 2>/dev/null && return 0
-        return 1
     done
+    [ "$found_bl" = "1" ] && return 1
     return 0
+}
+
+ensure_vivo_perf_svcs_alive() {
+    for vsvc in vdtf vivo-vdtf-service vendor.vivoperfservice vivo-vperf-hal-1-0 vendor.vivosymphonyservice vendor.perfservice; do
+        vst=$(getprop "init.svc.$vsvc" 2>/dev/null)
+        [ "$vst" = "stopped" ] && start "$vsvc" 2>/dev/null
+    done
 }
 
 get_batt_temp_c10() {
@@ -602,13 +692,15 @@ restore_all_thermal_control() {
 
     for cs in $SOFT_COOLERS; do printf "0" > "$cs" 2>/dev/null; done
     for zm in $SOFT_ZONES; do printf "enabled" > "$zm" 2>/dev/null; done
-    w_raw "$FAS_DIR/enable" "$STOCK_FAS"
-    w_raw "$FAS_DIR/fla_enable" "$STOCK_FLA"
-    w_raw "$FAS_DIR/fas_mem/enable" "$STOCK_FAS_MEM"
+    w_raw "$FAS_DIR/enable" "${STOCK_FAS:-0}"
+    w_raw "$FAS_DIR/fla_enable" "${STOCK_FLA:-1}"
+    w_raw "$FAS_DIR/fas_mem/enable" "${STOCK_FAS_MEM:-1}"
+    w_raw "$FAS_DIR/fas_gc_freq_limit" "${STOCK_FAS_GC_LIMIT:-1}"
     w_raw "$CPUCAP_NOTIF" "1"
     w_raw /proc/ppm/enabled "1"
 
     for svc in $THERMAL_SVCS; do start "$svc" 2>/dev/null; done
+    ensure_vivo_perf_svcs_alive
     settings put system vivo_gamethermal_switch 1 2>/dev/null
 }
 
@@ -652,7 +744,14 @@ set_ufs_mode() {
         for u in $UFS_CLK_NODES; do w_raw "$u" "1"; done
         for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
             [ -d "$q" ] || continue
-            w_raw "$q/read_ahead_kb" "128"
+            bdev="${q%/queue}"; bdev="${bdev##*/}"
+            s_io=""; s_ra=""; s_nr=""
+            read -r s_io < "$STOCK_DIR/ufs_${bdev}.iostats" 2>/dev/null
+            read -r s_ra < "$STOCK_DIR/ufs_${bdev}.ra" 2>/dev/null
+            read -r s_nr < "$STOCK_DIR/ufs_${bdev}.nr" 2>/dev/null
+            w_raw "$q/iostats" "${s_io:-1}"
+            w_raw "$q/read_ahead_kb" "${s_ra:-128}"
+            w_raw "$q/nr_requests" "${s_nr:-128}"
         done
     fi
 }
@@ -680,9 +779,9 @@ set_uclamp_mode() {
         w_raw /proc/sys/vm/swappiness "10"
         w_raw /proc/sys/vm/vfs_cache_pressure "50"
     else
-        w_raw /proc/sys/kernel/sched_boost "0"
-        w_raw /proc/sys/vm/swappiness "60"
-        w_raw /proc/sys/vm/vfs_cache_pressure "100"
+        w_raw /proc/sys/kernel/sched_boost "${STOCK_SCHED_BOOST:-0}"
+        w_raw /proc/sys/vm/swappiness "${STOCK_SWAPPINESS:-100}"
+        w_raw /proc/sys/vm/vfs_cache_pressure "${STOCK_VFS_PRESSURE:-100}"
     fi
 }
 
@@ -754,8 +853,28 @@ has_boost_residue() {
     return 1
 }
 
+MANUAL_CPU_GPU=0
+MANUAL_THERMAL_BYPASS=0
+load_manual_state() {
+    MANUAL_CPU_GPU=0
+    MANUAL_THERMAL_BYPASS=0
+    [ -f "$MANUAL_ENV" ] && . "$MANUAL_ENV" 2>/dev/null
+}
+
 restore_stock_everything() {
-    if [ "$1" != "force" ] && [ "$DIRTY_HW" = "0" ] && [ "$THERMAL_STATE" = "stock" ] && ! has_boost_residue; then
+    load_manual_state
+    if [ "$1" != "full_cleanup" ]; then
+        if [ "$MANUAL_CPU_GPU" = "1" ]; then
+            unboost_game_pid
+            if [ "$MANUAL_THERMAL_BYPASS" != "1" ] && [ "$THERMAL_STATE" != "stock" ]; then
+                restore_all_thermal_control
+                THERMAL_STATE="stock"
+            fi
+            clear_hw_dirty
+            return 0
+        fi
+    fi
+    if [ "$1" != "force" ] && [ "$1" != "full_cleanup" ] && [ "$DIRTY_HW" = "0" ] && [ "$THERMAL_STATE" = "stock" ] && ! has_boost_residue; then
         return 0
     fi
 
@@ -812,8 +931,8 @@ restore_stock_everything() {
     set_uclamp_mode "stock"
     unboost_game_pid
 
-    # 2. Re-enable thermal zones, cooling devices, FAS/FLA, and thermal HAL services
-    if [ "$THERMAL_STATE" != "stock" ] || [ "$1" = "force" ]; then
+    # 2. Re-enable thermal zones, cooling devices, FAS/FLA, and thermal HAL services (unless Manual Thermal Bypass is active)
+    if [ "$1" = "full_cleanup" ] || { [ "$MANUAL_THERMAL_BYPASS" != "1" ] && { [ "$THERMAL_STATE" != "stock" ] || [ "$1" = "force" ]; }; }; then
         restore_all_thermal_control
         THERMAL_STATE="stock"
     fi
@@ -1048,7 +1167,11 @@ check_boost_drift() {
 # 3. Adreno GLES + Vulkan Driver Override Applier (Strict In-Game Scope, Auto-Cleared!)
 # ==============================================================================
 LAST_GPU_SIG="init"
-LAST_APPLIED_DS="off"
+LAST_APPLIED_DS="init"
+if [ -f "$DS_STATE_FILE" ]; then
+    read -r LAST_APPLIED_DS < "$DS_STATE_FILE" 2>/dev/null
+    [ -z "$LAST_APPLIED_DS" ] && LAST_APPLIED_DS="init"
+fi
 
 set_adreno_qgl_pair() {
     if [ -z "$2" ]; then
@@ -1078,17 +1201,20 @@ clear_adreno_props_now() {
 
 apply_downscale_selected() {
     g_ds="$1"
+    [ -z "$g_ds" ] && g_ds="off"
     [ "$g_ds" = "$LAST_APPLIED_DS" ] && return 0
     command -v cmd >/dev/null 2>&1 || return 0
     SEL_FOR_DS=$(read_selected_games | tr '\r' ' ')
     for dp in $SEL_FOR_DS; do
-        if [ "$g_ds" != "off" ] && [ -n "$g_ds" ]; then
+        if [ "$g_ds" != "off" ]; then
             cmd game downscale "$g_ds" "$dp" >/dev/null 2>&1 || cmd game set --downscale "$g_ds" "$dp" >/dev/null 2>&1
         else
             cmd game downscale disable "$dp" >/dev/null 2>&1 || cmd game set --downscale disable "$dp" >/dev/null 2>&1
         fi
     done
     LAST_APPLIED_DS="$g_ds"
+    printf "%s\n" "$g_ds" > "$DS_STATE_FILE" 2>/dev/null
+    chmod 0644 "$DS_STATE_FILE" 2>/dev/null
 }
 
 apply_gpu_props_now() {
@@ -1110,7 +1236,7 @@ apply_gpu_props_now() {
         custom)
             [ "$CFG_GPU_MSAA" != "off" ] && g_msaa="$CFG_GPU_MSAA"
             [ "$CFG_GPU_ANISO" != "off" ] && g_aniso="$CFG_GPU_ANISO"
-            [ "$CFG_GPU_TEXQ" != "App" ] && g_texq="$CFG_GPU_TEXQ"
+            [ "$CFG_GPU_TEXQ" != "App" ] && [ "$CFG_GPU_TEXQ" != "Default" ] && g_texq="$CFG_GPU_TEXQ"
             [ "$CFG_GPU_LOD" != "0.0" ] && g_lod="$CFG_GPU_LOD"
             ;;
         *) ;; # Balanced preset: leave app defaults untouched!
@@ -1237,8 +1363,10 @@ write_telemetry() {
             [ -n "$gl" ] && gpu_load="$gl"
         fi
     fi
+    rep_thermal="$THERMAL_STATE"
+    [ "$THERMAL_CUTOFF_ACTIVE" = "1" ] && rep_thermal="cutoff"
     printf "pid=%s\nstate=%s\nthermal=%s\nprofile=%s\ngame_mode=%s\nactive_pkg=%s\nsynced_games=%s\nsoc=%s\nmodel=%s\nos=%s\ngpu_vendor=%s\ncpu_mhz=%s\ngpu_mhz=%s\ngpu_load=%s\nbatt_c10=%s\ncpu_c=%s\n" \
-        "$$" "$CUR_STATE" "$THERMAL_STATE" "$CFG_PERF_PROFILE" "$GAME_MODE" "$ACTIVE_PKG" "$SYNCED_COUNT" \
+        "$$" "$CUR_STATE" "$rep_thermal" "$CFG_PERF_PROFILE" "$GAME_MODE" "$ACTIVE_PKG" "$SYNCED_COUNT" \
         "$SOC_MODEL" "$DEVICE_MODEL" "$OS_VER" "$GPU_VENDOR" "$cpu_mhz" "$gpu_mhz" "$gpu_load" "$BTEMP" "$CTEMP" \
         > "${STATUS_FILE}.tmp" 2>/dev/null
     mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE" 2>/dev/null
@@ -1250,6 +1378,9 @@ write_telemetry() {
 # ==============================================================================
 SYNCED_COUNT=0
 THERMAL_STATE="stock"
+THERMAL_CUTOFF_ACTIVE=0
+BATT_CUTOFF_C10=460
+BATT_RECOVER_C10=435
 CUR_STATE="GAME_BALANCED"
 GAME_MODE=0
 ACTIVE_PKG=""
@@ -1286,6 +1417,104 @@ cleanup_and_exit() {
 trap cleanup_and_exit TERM INT
 
 load_config
+ensure_vivo_perf_svcs_alive
+
+# Full Cleanup / Revert All mode: scrubs persist.* props, whitelists, /data/vendor/gaming/*-gpu & runtime files
+if [ "$1" = "--full-cleanup" ]; then
+    if [ -f "$PIDFILE" ]; then
+        OLD_PID=""
+        read -r OLD_PID < "$PIDFILE" 2>/dev/null
+        if [ -n "$OLD_PID" ] && [ "$OLD_PID" != "$$" ]; then
+            kill -TERM "$OLD_PID" 2>/dev/null
+            sleep 0.3 2>/dev/null || true
+        fi
+        rm -f "$PIDFILE" 2>/dev/null
+    fi
+    restore_stock_everything full_cleanup
+    LAST_GPU_SIG="cleanup"
+    clear_adreno_props_now
+
+    # Reset Direct Drive bypass charging hardware nodes
+    for bn in /sys/class/cms_class/game_bypass_charge_flag /sys/class/cms_class/disable_charge; do
+        [ -e "$bn" ] && { chmod 0664 "$bn" 2>/dev/null; printf "0" > "$bn" 2>/dev/null; }
+    done
+    if [ -e /sys/class/power_supply/battery/input_suspend ]; then
+        isv=""; read -r isv < /sys/class/power_supply/battery/input_suspend 2>/dev/null
+        [ "$isv" = "1" ] && printf "0" > /sys/class/power_supply/battery/input_suspend 2>/dev/null
+    fi
+
+    # Reset display refresh rate, saturation & touch boost overrides
+    settings delete system min_refresh_rate 2>/dev/null
+    settings delete system peak_refresh_rate 2>/dev/null
+    settings delete system user_refresh_rate 2>/dev/null
+    settings put global vivo_screen_refresh_rate_mode 1 2>/dev/null
+    cmd display set-match-content-frame-rate-pref 1 >/dev/null 2>&1
+    cmd display clear-user-preferred-display-mode >/dev/null 2>&1
+    service call SurfaceFlinger 1035 i32 -1 >/dev/null 2>&1
+    service call SurfaceFlinger 1022 f 1.00 >/dev/null 2>&1
+    settings put system vts_game_para_adjust "0,3,3,3" 2>/dev/null
+    settings put global game_memc_request_touch_rate 0 2>/dev/null
+    set_prop sys.input.resample.latency ""
+    set_prop debug.vendor.perf.smart_touch ""
+    set_prop debug.vendor.perf.smart_touch.move ""
+    [ -w /proc/touchpanel/game_switch_enable ] && printf "0" > /proc/touchpanel/game_switch_enable 2>/dev/null
+
+    # Disable downscale & remove synced /data/vendor/gaming/*-gpu and GameCube bridge profiles
+    CLEAN_PKGS=$(read_selected_games | tr '\r' ' ')
+    if command -v cmd >/dev/null 2>&1; then
+        for dp in $CLEAN_PKGS; do
+            cmd game downscale disable "$dp" >/dev/null 2>&1 || cmd game set --downscale disable "$dp" >/dev/null 2>&1
+        done
+    fi
+    for gp in $CLEAN_PKGS; do
+        rm -f "/data/vendor/gaming/${gp}-gpu" "$DE_PROF_DIR/${gp}-gpu" "$CE_PROF_DIR/${gp}-gpu" 2>/dev/null
+    done
+    rm -f /data/vendor/gaming/*-gpu.tmp "$DE_GPU_CFG" "$CE_GPU_CFG" "$DE_SEL" "$CE_SEL" 2>/dev/null
+
+    # Scrub persistent Settings.Global / Secure / System keys written by UGM+
+    for gk in vaa_whitelist_apps vsr_whitelist_apps xpq_whitelist_apps \
+              game_memc_vsr_mutex_apps xpq_conflict_list_apps \
+              ugm_sidebar_mode ugm_hw_bypass_active ultra_gpu_active_cfg ugm_ipc_token; do
+        settings delete global "$gk" 2>/dev/null || settings put global "$gk" "" 2>/dev/null
+    done
+    settings put global xpq_value_from_gamecube 0 2>/dev/null
+    settings delete secure autovrs_support 2>/dev/null
+    settings put system nova_memc_status 0 2>/dev/null
+
+    # Delete all persist.ugm.* and capability persist.* / sys.game.* props
+    for pk in \
+        persist.ugm.perf_profile persist.ugm.compat_bypass persist.ugm.cpu_gov_perf \
+        persist.ugm.gpu_max_lock persist.ugm.ddr_bus_max persist.ugm.ufs_turbo \
+        persist.ugm.game_prio_boost persist.ugm.thermal_bypass persist.ugm.ram_clean_launch \
+        persist.ugm.memc_enable persist.ugm.memc_target_fps persist.ugm.sr_enable \
+        persist.ugm.vaa_enable persist.ugm.native_rt_only persist.ugm.monster_3mode \
+        persist.ugm.kpl_skin persist.ugm.bypass_charge persist.ugm.hw_bypass_gamebar \
+        persist.ugm.hw_bypass_auto_off_exit persist.ugm.thermal_cutoff_c persist.ugm.theme_mode \
+        persist.ugm.max_touch_rate persist.ugm.shock_4d persist.ugm.sidebar_tools \
+        persist.ugm.gpu_panel_unlock persist.ugm.gpu_override_enable persist.ugm.gpu_preset \
+        persist.ugm.gpu_msaa persist.ugm.gpu_aniso persist.ugm.gpu_texq persist.ugm.gpu_lod \
+        persist.ugm.gpu_autovrs persist.ugm.gpu_disable_vsync persist.ugm.gpu_skip_param_val \
+        persist.ugm.gpu_downscale \
+        persist.vivo.gamecube.support_fps persist.vivo.gamecube.kpl.support \
+        persist.vivo.game_bypass_charge_support persist.vivo.all_bypass_charge_support \
+        persist.sys.supportvivosync persist.sys.support.g2m \
+        persist.debug.rms.thermal_fps_adjuster \
+        persist.vivo.audio.feature.game_custom_sound_effect.enable \
+        persist.vivo.audio.feature.game_custom_sound_effect_enhancement.enable \
+        persist.vivo.audio.feature.game_custom_sound_effect_spatializer.enable \
+        sys.game.memc.sw.enable sys.game.vsr.pp.enable \
+        sys.game.vaa.gles.enable sys.game.vaa.vivo.enable sys.game.vaa.vulkan.enable \
+        sys.game.xpq.gles.enable sys.game.xpq.vivo.enable sys.game.xpq.vulkan.enable \
+        sys.game.camera.enable; do
+        set_prop "$pk" ""
+    done
+
+    # Remove all temporary runtime files & extracted KPL skin
+    rm -rf "$STOCK_DIR" "/data/local/tmp/kpl_skin" "$CFG_FILE" "$STATUS_FILE" "${STATUS_FILE}.tmp" \
+           "$PIDFILE" "$HW_CACHE" "${HW_CACHE}.tmp" "$DIRTY_FILE" "$MANUAL_ENV" "$DS_STATE_FILE" \
+           "/data/local/tmp/ugm_engine.sh" 2>/dev/null
+    exit 0
+fi
 
 # Live whitelist/props sync without touching running engine daemon
 if [ "$1" = "--sync-whitelists" ]; then
@@ -1319,6 +1548,7 @@ fi
 
 while true; do
     load_config
+    load_manual_state
 
     TICK=$(( TICK + 1 ))
     if [ "$TICK" -eq 2 ] && [ "$PROPS_SYNCED" = "0" ]; then
@@ -1339,6 +1569,7 @@ while true; do
     [ "$GAME_MODE" != "1" ] && GAME_MODE=0
 
     if [ "$GAME_MODE" != "1" ] || ! is_screen_on; then
+        THERMAL_CUTOFF_ACTIVE=0
         if [ "$DIRTY_HW" = "1" ] || [ "$THERMAL_STATE" != "stock" ] || has_boost_residue; then
             restore_stock_everything force
             CUR_STATE="GAME_BALANCED"
@@ -1407,13 +1638,43 @@ while true; do
         TARGET="GAME_BALANCED"
     fi
 
+    # Mandatory Emergency Thermal Cutoff (Silicon >= CFG_THERMAL_CUTOFF_C [80..95C] or Battery >= 46.0C) with hysteresis!
+    CUTOFF_C="$CFG_THERMAL_CUTOFF_C"
+    RECOVER_C=$(( CUTOFF_C - 6 ))
+    [ "$RECOVER_C" -lt 74 ] && RECOVER_C=74
+    if [ "$CTEMP" -ge "$CUTOFF_C" ] || [ "$BTEMP" -ge "$BATT_CUTOFF_C10" ]; then
+        THERMAL_CUTOFF_ACTIVE=1
+    elif [ "$THERMAL_CUTOFF_ACTIVE" = "1" ] && [ "$CTEMP" -le "$RECOVER_C" ] && [ "$BTEMP" -le "$BATT_RECOVER_C10" ]; then
+        THERMAL_CUTOFF_ACTIVE=0
+    fi
+
+    if [ "$THERMAL_CUTOFF_ACTIVE" = "1" ] && { [ "$TARGET" = "OVERDRIVE" ] || [ "$TARGET" = "MONSTER_PLUS" ]; }; then
+        TARGET="THERMAL_GUARD"
+    fi
+
     # Optional one-shot RAM cache clean on first tick of game entry
     if [ "$TICK" -eq 1 ] && [ "$CFG_RAM_CLEAN_LAUNCH" = "1" ]; then
         sync 2>/dev/null
         echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
     fi
 
+    # Respect explicit Manual CPU/GPU Tuning from ManualTuningService without sysfs clock thrashing
+    if [ "$MANUAL_CPU_GPU" = "1" ] && [ "$TARGET" != "THERMAL_GUARD" ]; then
+        boost_foreground_game_pid "$ACTIVE_PKG"
+        CUR_STATE="MANUAL"
+        write_telemetry
+        apply_gpu_props_now
+        sleep 1.5 2>/dev/null || sleep 2
+        continue
+    fi
+
     case "$TARGET" in
+        THERMAL_GUARD)
+            if [ "$CUR_STATE" != "THERMAL_GUARD" ] || [ "$DIRTY_HW" = "1" ] || [ "$THERMAL_STATE" != "stock" ] || has_boost_residue; then
+                restore_stock_everything force
+            fi
+            CUR_STATE="THERMAL_GUARD"
+            ;;
         OVERDRIVE)
             if [ "$CFG_THERMAL_BYPASS" = "1" ] && [ "$THERMAL_STATE" != "bypass" ]; then
                 disable_all_thermal_control

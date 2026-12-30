@@ -8,14 +8,13 @@ import android.content.Context;
 
 import com.ultragamemode.plus.DeviceCapabilities;
 import com.ultragamemode.plus.UltraConf;
-import com.ultragamemode.plus.UltraGameModeEntry;
+import com.ultragamemode.plus.security.IntegrityGuard;
 import com.ultragamemode.plus.security.StrVault;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
-import java.security.CodeSource;
 import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -27,7 +26,7 @@ import io.github.libxposed.api.XposedModule;
 
 /**
  * Monster+ 3-Mode, KPL Esports Skin, Max Touch Sampling Rate,
- * 4D Shock, Bypass Charging, Game Filters & Sidebar Tools Hook (v10.1 Ultimate).
+ * 4D Shock, Bypass Charging, Game Filters & Sidebar Tools Hook (v10.4 Ultimate).
  *
  * Author: Rakibul Islam Rifat / Black Rose | Supports OriginOS 4/5/6/7 on iQOO & Vivo (Qualcomm & MediaTek).
  * KPL skin PNGs are bundled inside this APK's assets/kpl_skin/ and extracted automatically.
@@ -407,8 +406,7 @@ public final class MonsterKplToolsHook {
     }
 
     private static void hookSidebarToolsAndFilters(XposedModule mod, ClassLoader cl) {
-        // 4D Shock & Esports Mode
-        HookResolver.hookReturnTrue(mod, cl, "com.vivo.common.a", "I0", MonsterKplToolsHook::shockOn);
+        // 4D Shock & Esports Mode (note: com.vivo.common.a.I0 is owned solely by BypassChargeHook)
         HookResolver.hookReturnTrue(mod, cl, "com.vivo.common.a", "h1", MonsterKplToolsHook::shockOn);
         HookResolver.hookReturnTrue(mod, cl, "com.vivo.gameassistant.utils.i0", "x0", MonsterKplToolsHook::shockOn, String.class);
         HookResolver.hookReturnTrue(mod, cl, "com.vivo.gameassistant.electronic.a", "e", MonsterKplToolsHook::toolsOn);
@@ -632,12 +630,6 @@ public final class MonsterKplToolsHook {
     }
 
     private static File moduleApk() {
-        try {
-            CodeSource cs = UltraGameModeEntry.class.getProtectionDomain().getCodeSource();
-            if (cs != null && cs.getLocation() != null) {
-                return new File(cs.getLocation().toURI());
-            }
-        } catch (Throwable ignored) {}
-        return null;
+        return IntegrityGuard.resolveModuleApk();
     }
 }

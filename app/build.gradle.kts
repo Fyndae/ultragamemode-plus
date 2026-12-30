@@ -20,8 +20,12 @@ android {
         applicationId = "com.ultragamemode.plus"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1005
-        versionName = "10.2-Ultimate"
+        versionCode = 1007
+        versionName = "10.4-Ultimate"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
 
         buildConfigField("String", "AUTHOR_NAME", "\"Rakibul Islam Rifat / Black Rose\"")
         buildConfigField(

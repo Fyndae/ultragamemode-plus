@@ -261,11 +261,34 @@ public final class IntegrityGuard {
         return false;
     }
 
-    private static File resolveModuleApk() {
+    public static File resolveModuleApk() {
+        try {
+            String direct = UltraGameModeEntry.getModuleApkPath();
+            if (direct != null && !direct.isEmpty()) {
+                File f = new File(direct);
+                if (f.isFile()) return f;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            ClassLoader cl = UltraGameModeEntry.class.getClassLoader();
+            if (cl != null) {
+                String desc = cl.toString();
+                int idx = desc.indexOf("/data/app/");
+                while (idx >= 0) {
+                    int end = desc.indexOf(".apk", idx);
+                    if (end > idx) {
+                        File f = new File(desc.substring(idx, end + 4));
+                        if (f.isFile()) return f;
+                    }
+                    idx = desc.indexOf("/data/app/", idx + 10);
+                }
+            }
+        } catch (Throwable ignored) {}
         try {
             CodeSource cs = UltraGameModeEntry.class.getProtectionDomain().getCodeSource();
             if (cs != null && cs.getLocation() != null) {
-                return new File(cs.getLocation().toURI());
+                File f = new File(cs.getLocation().toURI());
+                if (f.isFile()) return f;
             }
         } catch (Throwable ignored) {}
         return null;

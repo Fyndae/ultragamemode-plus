@@ -43,7 +43,7 @@
     <string name="sec_status_verified">Подпись APK подтверждена (SHA-256)</string>
     <string name="sec_status_tampered">Ошибка проверки целостности</string>
     <string name="toast_blocked_tamper">Заблокировано: проверка целостности APK не пройдена</string>
-    <string name="dash_subtitle">v10.2 Ultimate · Панель мониторинга</string>
+    <string name="dash_subtitle">v10.4 Ultimate · Панель мониторинга</string>
     <string name="pill_thermal_guard">ТЕРМОЗАЩИТА</string>
     <string name="pill_manual">РУЧНОЙ</string>
     <string name="pill_overdrive">ОВЕРДРАЙВ</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">ИНТЕРВАЛ</string>
     <string name="dlg_touch_swipe_here">Быстро водите пальцем здесь</string>
     <string name="settings_title">Настройки</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.2 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
     <string name="sec_hud_fps">Плавающий HUD и запись FPS</string>
     <string name="hud_mode_off">Выкл</string>
     <string name="hud_mode_fps">FPS</string>
@@ -334,6 +334,12 @@
     <string name="import_backup_summary">Мгновенно восстановить конфигурацию из ранее сохранённого JSON-файла</string>
     <string name="reset_all_title">Остановить всё и сбросить настройки</string>
     <string name="reset_all_summary">Останавливает разгон, возвращает заводские частоты/термоконтроль/экран и сбрасывает настройки</string>
+    <string name="full_cleanup_title">Полная очистка и возврат к стоку</string>
+    <string name="full_cleanup_summary">Удаляет все свойства persist.*, глобальные белые списки, профили /data/vendor/gaming/*-gpu и временные файлы</string>
+    <string name="full_cleanup_dlg_title">Полная очистка и сброс всего?</string>
+    <string name="full_cleanup_dlg_body">Это остановит все движки, вернёт 100% штатные частоты/термоконтроль/экран/Direct Drive, удалит свойства persist.*, очистит списки VAA/VSR/XPQ и профили /data/vendor/gaming/*-gpu.</string>
+    <string name="full_cleanup_confirm_btn">Очистить всё</string>
+    <string name="toast_full_cleanup_done">Полная очистка завершена • Все persist-свойства, списки и GPU-профили удалены</string>
     <string name="sec_about_credits">О программе и авторе</string>
     <string name="about_author_label">Автор · %1$s</string>
     <string name="about_credits_detail">Разработано Rakibul Islam Rifat (Black Rose) специально для iQOO и Vivo OriginOS · Аппаратный обход зарядки Direct Drive · Визуальный движок Q-Chip · Полный пакет разгона CPU/GPU, экрана и тача</string>

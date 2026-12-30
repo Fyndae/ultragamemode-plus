@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import com.ultragamemode.plus.core.BypassBridge;
 import com.ultragamemode.plus.security.IntegrityGuard;
 
 /**
@@ -32,6 +33,7 @@ public class BootReceiver extends BroadcastReceiver {
             }
             final PendingResult pending = goAsync();
             UltraBridge.initForBackground(appCtx);
+            BypassBridge.ensureChargeLimitWatchdogOnBoot(appCtx);
             UltraBridge.deployAndSyncWithoutStartingAsync(appCtx, ok -> {
                 Log.i(UltraConf.TAG, "Boot deploy & sync result=" + ok);
                 try { pending.finish(); } catch (Throwable ignored) {}

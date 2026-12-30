@@ -9,8 +9,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -20,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.ultragamemode.plus.R
 import com.ultragamemode.plus.core.BypassController
 import com.ultragamemode.plus.core.BypassVerificationState
+import com.ultragamemode.plus.core.LocaleHelper
 import com.ultragamemode.plus.core.PowerTelemetry
 import com.ultragamemode.plus.core.SysfsPaths
 import com.ultragamemode.plus.ui.MainActivity
@@ -28,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -41,19 +45,47 @@ class BypassGuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
+    private val powerWakeChannel = Channel<Unit>(Channel.CONFLATED)
+    private var powerReceiverRegistered = false
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            powerWakeChannel.trySend(Unit)
+        }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannels()
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(powerReceiver, filter)
+            }
+            powerReceiverRegistered = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISABLE_BYPASS) {
             scope.launch {
                 BypassController.setBypassEnabled(applicationContext, false)
-                stopSelf()
+                if (!BypassController.isChargeLimitEnabled(applicationContext)) {
+                    stopSelf()
+                } else {
+                    powerWakeChannel.trySend(Unit)
+                }
             }
             return START_NOT_STICKY
         }
@@ -85,17 +117,30 @@ class BypassGuardService : Service() {
             val isFullTick = (tick % SysfsPaths.GUARD_NOTIF_TICKS == 0)
             tick++
 
-            if (!isFullTick && BypassController.manualBypassDesired.value) {
-                val (usbOnline, cap) = BypassController.fastGuardTick()
+            if (!isFullTick && BypassController.shouldEnforceBypass) {
+                val (usbOnline, cap, tempTenthsC) = BypassController.fastGuardTick()
                 if (!usbOnline) {
                     val reason = getString(R.string.notif_dd_reason_unplugged)
+                    BypassController.forceSafeDisable(applicationContext, reason)
+                    postSafetyAlert(nm, reason)
+                    if (!BypassController.isChargeLimitEnabled(applicationContext)) {
+                        stopSelf()
+                        return
+                    }
+                    nm?.notify(NOTIF_ID_GUARD, buildOngoingNotification(BypassController.telemetry.value))
+                    powerWakeChannel.receive()
+                    tick = 0
+                    continue
+                }
+                if (cap in 0 until SysfsPaths.MIN_SAFE_CAPACITY) {
+                    val reason = getString(R.string.notif_dd_reason_low_batt_fmt, cap, SysfsPaths.MIN_SAFE_CAPACITY)
                     BypassController.forceSafeDisable(applicationContext, reason)
                     postSafetyAlert(nm, reason)
                     stopSelf()
                     return
                 }
-                if (cap in 0 until SysfsPaths.MIN_SAFE_CAPACITY) {
-                    val reason = getString(R.string.notif_dd_reason_low_batt_fmt, cap, SysfsPaths.MIN_SAFE_CAPACITY)
+                if (tempTenthsC >= SysfsPaths.MAX_SAFE_BATT_TEMP_TENTHS_C) {
+                    val reason = String.format(Locale.US, "Safety cutoff: Battery reached %.1f°C (≥46.0°C)", tempTenthsC / 10f)
                     BypassController.forceSafeDisable(applicationContext, reason)
                     postSafetyAlert(nm, reason)
                     stopSelf()
@@ -117,8 +162,15 @@ class BypassGuardService : Service() {
                     BypassController.forceSafeDisable(applicationContext, reason)
                     postSafetyAlert(nm, reason)
                 }
-                stopSelf()
-                return
+                if (!limitEnabled) {
+                    stopSelf()
+                    return
+                }
+                // Smart Charge Limit is active: sleep passively (0% CPU, zero polling) until USB charger connects
+                nm?.notify(NOTIF_ID_GUARD, buildOngoingNotification(BypassController.telemetry.value))
+                powerWakeChannel.receive()
+                tick = 0
+                continue
             }
 
             // Guardrail 2: Battery capacity < 25%
@@ -130,7 +182,16 @@ class BypassGuardService : Service() {
                 return
             }
 
-            if (BypassController.manualBypassDesired.value && !t.bypassEnabled && t.capacity >= SysfsPaths.MIN_SAFE_CAPACITY) {
+            // Guardrail 3: Battery overheat >= 46.0°C
+            if (t.bypassEnabled && t.tempTenthsC >= SysfsPaths.MAX_SAFE_BATT_TEMP_TENTHS_C) {
+                val reason = String.format(Locale.US, "Safety cutoff: Battery reached %.1f°C (≥46.0°C)", t.tempC)
+                BypassController.forceSafeDisable(applicationContext, reason)
+                postSafetyAlert(nm, reason)
+                stopSelf()
+                return
+            }
+
+            if (BypassController.shouldEnforceBypass && !t.bypassEnabled && t.capacity >= SysfsPaths.MIN_SAFE_CAPACITY) {
                 BypassController.reinforceBypassIfNeeded()
             } else if (limitEnabled && !BypassController.manualBypassDesired.value && t.capacity >= SysfsPaths.MIN_SAFE_CAPACITY) {
                 if (t.capacity >= limitPct && !t.bypassEnabled) {
@@ -150,6 +211,10 @@ class BypassGuardService : Service() {
 
     override fun onDestroy() {
         BypassController.setGuardRunning(false)
+        if (powerReceiverRegistered) {
+            runCatching { unregisterReceiver(powerReceiver) }
+            powerReceiverRegistered = false
+        }
         monitorJob?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -233,16 +298,20 @@ class BypassGuardService : Service() {
         private const val NOTIF_ID_ALERT = 2002
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context.applicationContext,
-                Intent(context.applicationContext, BypassGuardService::class.java)
-            )
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context.applicationContext,
+                    Intent(context.applicationContext, BypassGuardService::class.java)
+                )
+            }
         }
 
         fun stop(context: Context) {
-            context.applicationContext.stopService(
-                Intent(context.applicationContext, BypassGuardService::class.java)
-            )
+            runCatching {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, BypassGuardService::class.java)
+                )
+            }
         }
     }
 }

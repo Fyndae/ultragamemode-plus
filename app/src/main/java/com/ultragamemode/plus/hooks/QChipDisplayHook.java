@@ -12,6 +12,7 @@ import android.text.TextUtils;
 import android.view.View;
 
 import com.ultragamemode.plus.DeviceCapabilities;
+import com.ultragamemode.plus.EngineTriggerReceiver;
 import com.ultragamemode.plus.UltraConf;
 import com.ultragamemode.plus.security.IntegrityGuard;
 import com.ultragamemode.plus.security.StrVault;
@@ -25,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -348,10 +350,18 @@ public final class QChipDisplayHook {
                 String wlXpq = StrVault.s(StrVault.SET_XPQ_WHITELIST);
                 String xpqValKey = StrVault.s(StrVault.SET_XPQ_VAL_GC);
 
+                if (!doVaa) {
+                    HookResolver.putGlobalIfChanged(cr, wlVaa, "");
+                }
+                if (!doSr) {
+                    HookResolver.putGlobalIfChanged(cr, wlVsr, "");
+                }
                 if (!doRt) {
                     HookResolver.putGlobalIfChanged(cr, wlXpq, "");
                     Settings.Global.putInt(cr, xpqValKey, 0);
                     updateT0Cache(cl, "", "");
+                } else {
+                    HookResolver.filterGlobalList(cr, wlXpq, NATIVE_XPQ_SAFE_GAMES);
                 }
                 for (String pkg : selected) {
                     if (doVaa) HookResolver.ensureGlobalListContains(cr, wlVaa, pkg);
@@ -817,8 +827,12 @@ public final class QChipDisplayHook {
                 QChipDisplayHook::nativeRtOnlyOn, Context.class, String.class);
         HookResolver.hook(mod, cl, "com.vivo.common.utils.t0", newT0 ? "l" : "i",
                 new Class<?>[]{Context.class, String.class}, chain -> {
-                    if (nativeRtOnlyOn()) return Boolean.TRUE;
-                    return Boolean.FALSE;
+                    if (!nativeRtOnlyOn()) return Boolean.FALSE;
+                    String pkg = chain.getArg(1) instanceof String ? (String) chain.getArg(1) : "";
+                    if (!TextUtils.isEmpty(pkg) && NATIVE_XPQ_SAFE_GAMES.contains(pkg)) {
+                        return Boolean.TRUE;
+                    }
+                    return chain.proceed();
                 });
 
         HookResolver.hook(mod, cl, "com.vivo.common.utils.t0", newT0 ? "n" : "m",
@@ -828,10 +842,8 @@ public final class QChipDisplayHook {
                     String pkg = HookResolver.resolveActiveGamePkg(cl, chain.getArg(2) instanceof String ? (String) chain.getArg(2) : "");
                     if (ctx == null) return null;
                     ContentResolver cr = ctx.getContentResolver();
-                    if (val > 0 && nativeRtOnlyOn()) {
-                        if (!TextUtils.isEmpty(pkg)) {
-                            HookResolver.ensureGlobalListContains(cr, StrVault.s(StrVault.SET_XPQ_WHITELIST), pkg);
-                        }
+                    if (val > 0 && nativeRtOnlyOn() && !TextUtils.isEmpty(pkg) && NATIVE_XPQ_SAFE_GAMES.contains(pkg)) {
+                        HookResolver.ensureGlobalListContains(cr, StrVault.s(StrVault.SET_XPQ_WHITELIST), pkg);
                         Settings.Global.putInt(cr, StrVault.s(StrVault.SET_XPQ_VAL_GC), val);
                         HookResolver.log("Native XPQ RT ON -> " + pkg);
                     } else {
@@ -841,7 +853,7 @@ public final class QChipDisplayHook {
                     return null;
                 });
 
-        // Expose all Ultra Game Mode games in GameCube Settings -> Ray Tracing (LightTrackFragment)
+        // Expose only genuine RT-capable Ultra Game Mode games in GameCube Settings -> Ray Tracing (LightTrackFragment)
         HookResolver.hook(mod, cl, "com.vivo.common.utils.t0", newT0 ? "f" : "e",
                 new Class<?>[]{Context.class}, chain -> {
                     if (!nativeRtOnlyOn()) return new ArrayList<String>();
@@ -855,10 +867,12 @@ public final class QChipDisplayHook {
                     Context ctx = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0)
                             : HookResolver.resolveAssistantCtx(cl, null);
                     if (ctx != null) {
-                        out.addAll(HookResolver.readSelectedUltraGames(ctx));
+                        for (String g : HookResolver.readSelectedUltraGames(ctx)) {
+                            if (NATIVE_XPQ_SAFE_GAMES.contains(g)) out.add(g);
+                        }
                     }
                     String curPkg = HookResolver.resolveActiveGamePkg(cl, "");
-                    if (!TextUtils.isEmpty(curPkg)) out.add(curPkg);
+                    if (!TextUtils.isEmpty(curPkg) && NATIVE_XPQ_SAFE_GAMES.contains(curPkg)) out.add(curPkg);
                     return new ArrayList<>(out);
                 });
 
@@ -913,6 +927,11 @@ public final class QChipDisplayHook {
                     StrVault.s(StrVault.PKG_SELF), StrVault.s(StrVault.CLS_TRIGGER_RECEIVER)));
             intent.putExtra("in_game", inGame);
             intent.putExtra("pkg", safePkg);
+            try {
+                String tok = UUID.randomUUID().toString();
+                Settings.Global.putString(ctx.getContentResolver(), EngineTriggerReceiver.GLOBAL_IPC_TOKEN_KEY, tok);
+                intent.putExtra(EngineTriggerReceiver.EXTRA_IPC_TOKEN, tok);
+            } catch (Throwable ignored) {}
             intent.addFlags(android.content.Intent.FLAG_INCLUDE_STOPPED_PACKAGES
                     | android.content.Intent.FLAG_RECEIVER_FOREGROUND);
             ctx.sendBroadcast(intent);
@@ -1015,7 +1034,7 @@ public final class QChipDisplayHook {
                         ContentResolver cr = ((Context) ctxObj).getContentResolver();
                         String spec = Settings.System.getString(cr, StrVault.s(StrVault.SET_GC_FRAME_INTERP));
                         if (spec != null) {
-                            if (spec.startsWith("1:1:0:")) {
+                            if (spec.startsWith("1:")) {
                                 HookResolver.putSystemIfChanged(cr, StrVault.s(StrVault.SET_NOVA_MEMC_STATUS), "1");
                                 String touchRate = UltraConf.getBool("persist.ugm.max_touch_rate", true) ? "180" : "0";
                                 HookResolver.putGlobalIfChanged(cr, StrVault.s(StrVault.SET_MEMC_TOUCH_RATE), touchRate);

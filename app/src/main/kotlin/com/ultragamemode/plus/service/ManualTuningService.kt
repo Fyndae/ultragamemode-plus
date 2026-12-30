@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.ultragamemode.plus.R
 import com.ultragamemode.plus.UltraBridge
 import com.ultragamemode.plus.core.HardwareTuner
+import com.ultragamemode.plus.core.LocaleHelper
 import com.ultragamemode.plus.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +39,7 @@ import kotlin.math.max
  *
  * Runs ONLY while Manual CPU/GPU Tuning or Manual Thermal Disable is active.
  * - Monitors genuine hardware CPU/GPU temperatures every 2 seconds.
- * - Forces emergency thermal restore + 50% clock reduction if peak >= cutoffC (default 105°C).
+ * - Forces emergency thermal restore + 50% clock reduction if peak >= cutoffC (default 90°C, max 95°C) or battery >= 46°C.
  * - Automatically pauses frequency enforcement while screen is OFF to avoid idle drain.
  * - One-tap "Stop & Restore Stock" right from the notification shade.
  */
@@ -46,6 +47,10 @@ class ManualTuningService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var watchJob: Job? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,8 +88,8 @@ class ManualTuningService : Service() {
 
     private fun resolveCutoffC(): Int {
         val fromSpec = HardwareTuner.activeManualSpec.value?.thermalCutoffC
-        if (fromSpec != null && fromSpec in 85..105) return fromSpec
-        return UltraBridge.get("persist.ugm.thermal_cutoff_c", "105").toIntOrNull()?.coerceIn(85, 105) ?: 105
+        if (fromSpec != null && fromSpec in 80..95) return fromSpec
+        return UltraBridge.get("persist.ugm.thermal_cutoff_c", "90").toIntOrNull()?.coerceIn(80, 95) ?: 90
     }
 
     private suspend fun watchdogLoop() {
@@ -92,26 +97,36 @@ class ManualTuningService : Service() {
         val pm = getSystemService(PowerManager::class.java)
         var tick = 0
         while (scope.isActive) {
-            val active = HardwareTuner.manualActive.value || HardwareTuner.thermalBypassActive.value
+            val active = HardwareTuner.manualActive.value ||
+                HardwareTuner.thermalBypassActive.value ||
+                HardwareTuner.thermalCutoffTripped.value
             if (!active) {
                 stopSelf()
                 return
             }
 
             val cutoffC = resolveCutoffC()
-            val recoveryC = (cutoffC - 10).coerceAtLeast(75)
-            val (cpuC, gpuC) = HardwareTuner.readRealPeakTempC()
+            val recoveryC = (cutoffC - 6).coerceAtLeast(74)
+            val (cpuC, gpuC, battC) = HardwareTuner.readRealPeakTempC()
             val peak = max(cpuC, gpuC)
+            val battOverheat = battC >= 46.0f
+            val battRecovered = battC <= 0f || battC <= 43.5f
 
-            if (peak >= cutoffC && !HardwareTuner.thermalCutoffTripped.value) {
-                HardwareTuner.triggerThermalEmergencyCutoff(peak, cutoffC)
-                postCutoffAlert(nm, peak, cutoffC)
-            } else if (HardwareTuner.thermalCutoffTripped.value && peak > 0f && peak <= recoveryC) {
+            if ((peak >= cutoffC || battOverheat) && !HardwareTuner.thermalCutoffTripped.value) {
+                val tripTemp = if (battOverheat && peak < cutoffC) battC else peak
+                val tripLimit = if (battOverheat && peak < cutoffC) 46 else cutoffC
+                HardwareTuner.triggerThermalEmergencyCutoff(tripTemp, tripLimit)
+                postCutoffAlert(nm, tripTemp, tripLimit)
+            } else if (HardwareTuner.thermalCutoffTripped.value && peak > 0f && peak <= recoveryC && battRecovered) {
                 val spec = HardwareTuner.activeManualSpec.value
                 if (spec != null) {
                     HardwareTuner.applyManualTuning(spec)
+                } else {
+                    HardwareTuner.setThermalBypassStandalone(true, cutoffC)
                 }
-            } else if (!HardwareTuner.thermalCutoffTripped.value && HardwareTuner.manualActive.value) {
+            } else if (!HardwareTuner.thermalCutoffTripped.value &&
+                (HardwareTuner.manualActive.value || HardwareTuner.thermalBypassActive.value)
+            ) {
                 val screenOn = pm?.isInteractive != false
                 if (screenOn && tick % 2 == 0) {
                     HardwareTuner.reinforceActiveManualLocked()
@@ -198,16 +213,20 @@ class ManualTuningService : Service() {
         private const val NOTIF_ID_ALERT = 2102
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context.applicationContext,
-                Intent(context.applicationContext, ManualTuningService::class.java)
-            )
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context.applicationContext,
+                    Intent(context.applicationContext, ManualTuningService::class.java)
+                )
+            }
         }
 
         fun stop(context: Context) {
-            context.applicationContext.stopService(
-                Intent(context.applicationContext, ManualTuningService::class.java)
-            )
+            runCatching {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, ManualTuningService::class.java)
+                )
+            }
         }
     }
 }

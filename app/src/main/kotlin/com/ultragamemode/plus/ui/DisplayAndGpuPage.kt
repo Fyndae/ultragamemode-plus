@@ -84,6 +84,7 @@ fun DisplayAndGpuPage(
                     summary = stringResource(R.string.hz_unlock_summary_fmt, hw.activeDisplayHz),
                     accentOverride = UltraPalette.accent(isDark),
                     onSelected = { v -> state.applyDisplayRefreshRate(v.toIntOrNull() ?: 0) },
+                    enabled = state.isRootAvailable && state.integrityReport.isUntampered(),
                     showDivider = false
                 )
 
@@ -142,7 +143,8 @@ fun DisplayAndGpuPage(
                         valueRange = 0.80f..1.50f,
                         surfaceColor = UltraPalette.cardBg(isDark),
                         isDark = isDark,
-                        accentColor = UltraPalette.accent(isDark)
+                        accentColor = UltraPalette.accent(isDark),
+                        enabled = state.isRootAvailable && state.integrityReport.isUntampered()
                     )
                 }
 
@@ -179,7 +181,8 @@ fun DisplayAndGpuPage(
                     title = stringResource(R.string.touch_runtime_title),
                     summary = stringResource(R.string.touch_runtime_summary),
                     accentOverride = UltraPalette.overdrive(isDark),
-                    onSelected = { state.applyTouchTier(it) }
+                    onSelected = { state.applyTouchTier(it) },
+                    enabled = state.isRootAvailable && state.integrityReport.isUntampered()
                 )
                 UltraActionRow(
                     title = stringResource(R.string.touch_tester_title),
