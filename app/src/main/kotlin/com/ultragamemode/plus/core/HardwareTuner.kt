@@ -262,14 +262,17 @@ object HardwareTuner {
                     CT=0; GT=0
                     for tz in $thermalDir/thermal_zone*; do
                       [ -r "${'$'}tz/type" ] || continue
-                      tp=${'$'}(cat "${'$'}tz/type" 2>/dev/null)
-                      tv=${'$'}(cat "${'$'}tz/temp" 2>/dev/null)
-                      case "${'$'}tv" in ''|*[!0-9-]*) continue ;; esac
-                      [ "${'$'}tv" -gt 1000 ] && tc=${'$'}((tv / 100)) || tc=${'$'}((tv * 10))
-                      [ "${'$'}tc" -gt 1350 ] && continue
+                      tp=${'$'}(cat "${'$'}tz/type" 2>/dev/null | tr 'A-Z' 'a-z')
                       case "${'$'}tp" in
-                        *cpu*|*tsens*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
-                        *gpu*|*gpuss*) [ "${'$'}tc" -gt "${'$'}GT" ] && GT="${'$'}tc" ;;
+                        *socd*|*step*|*usr*|*ntc*|*vts*|*skin*|*shell*|*board*|*xo*|*quiet*|*batt*|*chg*|*pmic*|*usb*|*modem*) continue ;;
+                      esac
+                      tv=${'$'}(cat "${'$'}tz/temp" 2>/dev/null)
+                      case "${'$'}tv" in ''|*[!0-9-]*) continue ;; -*) continue ;; esac
+                      [ "${'$'}tv" -gt 1000 ] && tc=${'$'}((tv / 100)) || tc=${'$'}((tv * 10))
+                      [ "${'$'}tc" -lt 150 ] || [ "${'$'}tc" -gt 1250 ] && continue
+                      case "${'$'}tp" in
+                        *tsens_tz_sensor*|*cpu-*|*cpuss*|*mtktscpu*|*cpu*|*tsens*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
+                        *gpuss*|*gpu*) [ "${'$'}tc" -gt "${'$'}GT" ] && GT="${'$'}tc" ;;
                       esac
                     done
                     echo "TEMPS|${'$'}CT|${'$'}GT"
@@ -522,13 +525,16 @@ object HardwareTuner {
             for tz in /sys/class/thermal/thermal_zone*; do
               [ -r "${'$'}tz/type" ] || continue
               tp=${'$'}(cat "${'$'}tz/type" 2>/dev/null | tr 'A-Z' 'a-z')
-              tv=${'$'}(cat "${'$'}tz/temp" 2>/dev/null)
-              case "${'$'}tv" in ''|*[!0-9-]*) continue ;; esac
-              [ "${'$'}tv" -gt 1000 ] && tc=${'$'}((tv / 100)) || tc=${'$'}((tv * 10))
-              [ "${'$'}tc" -gt 1350 ] && continue
               case "${'$'}tp" in
-                *cpu*|*tsens*|*soc*|*mtktscpu*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
-                *gpu*|*gpuss*) [ "${'$'}tc" -gt "${'$'}GT" ] && GT="${'$'}tc" ;;
+                *socd*|*step*|*usr*|*ntc*|*vts*|*skin*|*shell*|*board*|*xo*|*quiet*|*batt*|*chg*|*pmic*|*usb*|*modem*) continue ;;
+              esac
+              tv=${'$'}(cat "${'$'}tz/temp" 2>/dev/null)
+              case "${'$'}tv" in ''|*[!0-9-]*) continue ;; -*) continue ;; esac
+              [ "${'$'}tv" -gt 1000 ] && tc=${'$'}((tv / 100)) || tc=${'$'}((tv * 10))
+              [ "${'$'}tc" -lt 150 ] || [ "${'$'}tc" -gt 1250 ] && continue
+              case "${'$'}tp" in
+                *tsens_tz_sensor*|*cpu-*|*cpuss*|*mtktscpu*|*cpu*|*tsens*) [ "${'$'}tc" -gt "${'$'}CT" ] && CT="${'$'}tc" ;;
+                *gpuss*|*gpu*) [ "${'$'}tc" -gt "${'$'}GT" ] && GT="${'$'}tc" ;;
               esac
             done
             echo "${'$'}CT ${'$'}GT ${'$'}{BT:-0}"
@@ -663,9 +669,11 @@ object HardwareTuner {
                 val sb = StringBuilder()
                 appendThermalRestoreCommands(sb)
                 val msmPerf = StrVault.s(StrVault.SYS_MSM_PERF)
+                val msmPerfMod = "/sys/module/msm_performance/parameters/cpu_max_freq"
                 val cpuBase = StrVault.s(StrVault.SYS_CPUFREQ)
-                sb.appendLine("chmod 0664 $msmPerf 2>/dev/null || true")
+                sb.appendLine("chmod 0664 $msmPerf $msmPerfMod 2>/dev/null || true")
                 sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerf 2>/dev/null || true")
+                sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerfMod 2>/dev/null || true")
                 val arr = jo.optJSONArray("clusters")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
@@ -781,9 +789,11 @@ object HardwareTuner {
 
         // Uncap Qualcomm msm_performance ceiling so manual Max MHz actually applies
         val msmPerf = StrVault.s(StrVault.SYS_MSM_PERF)
+        val msmPerfMod = "/sys/module/msm_performance/parameters/cpu_max_freq"
         val cpuBase = StrVault.s(StrVault.SYS_CPUFREQ)
-        sb.appendLine("chmod 0664 $msmPerf 2>/dev/null || true")
+        sb.appendLine("chmod 0664 $msmPerf $msmPerfMod 2>/dev/null || true")
         sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerf 2>/dev/null || true")
+        sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerfMod 2>/dev/null || true")
 
         // CPU clusters (safe min/max order: raise max first, lower min first)
         for (c in spec.clusters) {
@@ -1024,7 +1034,7 @@ object HardwareTuner {
                     printf '%s' '$vfs' > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
                     printf '%s' '$dr' > /proc/sys/vm/dirty_ratio 2>/dev/null || true
                     printf '%s' '$dbg' > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
-                    for u in /sys/devices/platform/soc/*.ufshc/clkscale_enable; do [ -f "${'$'}u" ] && printf '1' > "${'$'}u" 2>/dev/null; done
+                    for u in /sys/devices/platform/soc/*/*ufshc*/clkscale_enable /sys/devices/platform/soc/*.ufshc/clkscale_enable /sys/bus/platform/drivers/ufshcd*/*/clkscale_enable; do [ -f "${'$'}u" ] && printf '1' > "${'$'}u" 2>/dev/null; done
                     for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
                       [ -d "${'$'}q" ] || continue
                       printf '%s' '$ra' > "${'$'}q/read_ahead_kb" 2>/dev/null || true
@@ -1054,7 +1064,7 @@ object HardwareTuner {
                 printf '%s' '$vfs' > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
                 printf '%s' '$dr' > /proc/sys/vm/dirty_ratio 2>/dev/null || true
                 printf '%s' '$dbg' > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
-                for u in /sys/devices/platform/soc/*.ufshc/clkscale_enable; do [ -f "${'$'}u" ] && printf '%s' '$clkscale' > "${'$'}u" 2>/dev/null; done
+                for u in /sys/devices/platform/soc/*/*ufshc*/clkscale_enable /sys/devices/platform/soc/*.ufshc/clkscale_enable /sys/bus/platform/drivers/ufshcd*/*/clkscale_enable; do [ -f "${'$'}u" ] && printf '%s' '$clkscale' > "${'$'}u" 2>/dev/null; done
                 for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
                   [ -d "${'$'}q" ] || continue
                   printf '%s' '$ra' > "${'$'}q/read_ahead_kb" 2>/dev/null || true
@@ -1200,8 +1210,10 @@ object HardwareTuner {
             // 2. Restore thermal zones, cooling devices, FAS/FLA, core_ctl, and thermal daemons
             appendThermalRestoreCommands(sb)
             // 3. Uncap msm_performance & restore all CPU policies to stock cpuinfo_min..cpuinfo_max + walt
-            sb.appendLine("chmod 0664 $msmPerf 2>/dev/null || true")
+            val msmPerfMod = "/sys/module/msm_performance/parameters/cpu_max_freq"
+            sb.appendLine("chmod 0664 $msmPerf $msmPerfMod 2>/dev/null || true")
             sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerf 2>/dev/null || true")
+            sb.appendLine("printf '0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647' > $msmPerfMod 2>/dev/null || true")
             sb.appendLine("""
                 for p in $cpuBase/policy*; do
                   [ -d "${'$'}p" ] || continue
@@ -1353,9 +1365,13 @@ object HardwareTuner {
                   printf '0' > "${'$'}cd/cur_state" 2>/dev/null || true ;;
               esac
             done
-            for f in /sys/rsc/fas/enable /sys/rsc/fas/fla_enable /sys/rsc/fas/fas_mem/enable /sys/rsc/fas/fas_gc_freq_limit /sys/rsc/cpucap_notif; do
+            for f in /sys/rsc/fas/enable /sys/rsc/fas/fla_enable /sys/rsc/fas/fas_mem/enable /sys/rsc/fas/fas_gc_freq_limit /sys/rsc/fas/fas_gc_uclamp /sys/rsc/cpucap_notif /sys/class/tshell/shelltemp_en /sys/class/tshell/amb_enable; do
               [ -e "${'$'}f" ] && chmod 0664 "${'$'}f" 2>/dev/null && printf '0' > "${'$'}f" 2>/dev/null || true
             done
+            [ -e /proc/pem/thml_type ] && chmod 0664 /proc/pem/thml_type 2>/dev/null && printf '17' > /proc/pem/thml_type 2>/dev/null || true
+            [ -e /dev/cpuctl/heatlimit/cpu.cfs_quota_us ] && chmod 0664 /dev/cpuctl/heatlimit/cpu.cfs_quota_us 2>/dev/null && printf -- '-1' > /dev/cpuctl/heatlimit/cpu.cfs_quota_us 2>/dev/null || true
+            [ -e /dev/cpuset/heatlimit/cpus ] && chmod 0664 /dev/cpuset/heatlimit/cpus 2>/dev/null && printf '0-7' > /dev/cpuset/heatlimit/cpus 2>/dev/null || true
+            [ -e /proc/uclamp/reset ] && printf '1' > /proc/uclamp/reset 2>/dev/null || true
             settings put system vivo_gamethermal_switch 0 2>/dev/null || true
         """.trimIndent())
     }
@@ -1378,7 +1394,13 @@ object HardwareTuner {
             [ -e /sys/rsc/fas/fla_enable ] && chmod 0664 /sys/rsc/fas/fla_enable 2>/dev/null && printf '1' > /sys/rsc/fas/fla_enable 2>/dev/null || true
             [ -e /sys/rsc/fas/fas_mem/enable ] && chmod 0664 /sys/rsc/fas/fas_mem/enable 2>/dev/null && printf '1' > /sys/rsc/fas/fas_mem/enable 2>/dev/null || true
             [ -e /sys/rsc/fas/fas_gc_freq_limit ] && chmod 0664 /sys/rsc/fas/fas_gc_freq_limit 2>/dev/null && printf '1' > /sys/rsc/fas/fas_gc_freq_limit 2>/dev/null || true
+            [ -e /sys/rsc/fas/fas_gc_uclamp ] && chmod 0664 /sys/rsc/fas/fas_gc_uclamp 2>/dev/null && printf '1' > /sys/rsc/fas/fas_gc_uclamp 2>/dev/null || true
             [ -e /sys/rsc/cpucap_notif ] && chmod 0664 /sys/rsc/cpucap_notif 2>/dev/null && printf '1' > /sys/rsc/cpucap_notif 2>/dev/null || true
+            [ -e /proc/pem/thml_type ] && chmod 0664 /proc/pem/thml_type 2>/dev/null && printf '0' > /proc/pem/thml_type 2>/dev/null || true
+            [ -e /dev/cpuctl/heatlimit/cpu.cfs_quota_us ] && chmod 0664 /dev/cpuctl/heatlimit/cpu.cfs_quota_us 2>/dev/null && printf -- '-1' > /dev/cpuctl/heatlimit/cpu.cfs_quota_us 2>/dev/null || true
+            [ -e /dev/cpuset/heatlimit/cpus ] && chmod 0664 /dev/cpuset/heatlimit/cpus 2>/dev/null && printf '0-7' > /dev/cpuset/heatlimit/cpus 2>/dev/null || true
+            [ -e /sys/class/tshell/shelltemp_en ] && chmod 0664 /sys/class/tshell/shelltemp_en 2>/dev/null && printf '1' > /sys/class/tshell/shelltemp_en 2>/dev/null || true
+            [ -e /sys/class/tshell/amb_enable ] && chmod 0664 /sys/class/tshell/amb_enable 2>/dev/null && printf '1' > /sys/class/tshell/amb_enable 2>/dev/null || true
             for svc in $THERMAL_SVC_LIST $VIVO_PERF_KEEPALIVE_SVCS; do
               st=${'$'}(getprop "init.svc.${'$'}svc" 2>/dev/null)
               [ "${'$'}st" = "stopped" ] && start "${'$'}svc" 2>/dev/null || true

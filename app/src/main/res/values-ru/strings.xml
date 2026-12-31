@@ -43,7 +43,7 @@
     <string name="sec_status_verified">Подпись APK подтверждена (SHA-256)</string>
     <string name="sec_status_tampered">Ошибка проверки целостности</string>
     <string name="toast_blocked_tamper">Заблокировано: проверка целостности APK не пройдена</string>
-    <string name="dash_subtitle">v10.4 Ultimate · Панель мониторинга</string>
+    <string name="dash_subtitle">11.0 · Панель мониторинга</string>
     <string name="pill_thermal_guard">ТЕРМОЗАЩИТА</string>
     <string name="pill_manual">РУЧНОЙ</string>
     <string name="pill_overdrive">ОВЕРДРАЙВ</string>
@@ -70,10 +70,10 @@
     <string name="dash_standby_safe_note">Режим ожидания · Безопасно для временного Root (все настройки сбрасываются при перезагрузке)</string>
     <string name="sec_live_power_telemetry">Телеметрия питания</string>
     <string name="sec_originos_auto_mode">Авторежим OriginOS</string>
-    <string name="monster_tier_title">Уровень разгона MONSTER+</string>
-    <string name="monster_tier_summary">Автоматически включается в играх Ultra Game Mode при выборе MONSTER+ в боковой панели. Частоты настраиваются во вкладке CPU/GPU, память — в Питании.</string>
+    <string name="monster_tier_title">Максимальный движок MONSTER+</string>
+    <string name="monster_tier_summary" formatted="false">Включает 100% максимум CPU, GPU, DDR/LLCC/L3, UFS и потоков рендера без троттлинга при выборе MONSTER+ в GameBar. Режим «Баланс» остаётся на 100% штатным.</string>
     <string name="monster_tier_dynamic">Динамический пик</string>
-    <string name="monster_tier_overdrive">Экстрим Overdrive</string>
+    <string name="monster_tier_overdrive">100% МАКС</string>
     <string name="sec_quick_toggles">Быстрые функции</string>
     <string name="quick_hz_title_fmt">Разблокировка макс. герцовки (%1$d Гц)</string>
     <string name="quick_hz_locked_fmt">Зафиксировано %1$d Гц через SurfaceFlinger</string>
@@ -83,7 +83,7 @@
     <string name="quick_hud_idle_sum">Оверлей FPS, частот CPU/GPU, температур и мощности Direct Drive</string>
     <string name="cg_title">CPU / GPU</string>
     <string name="cg_sub_active_fmt">Ручной режим · Термозащита %1$d°C</string>
-    <string name="cg_sub_default">Термоконтроль, MONSTER+ и ручные частоты</string>
+    <string name="cg_sub_default">Ручные частоты CPU / GPU и термоконтроль</string>
     <string name="sec_thermal_control">Управление термоконтролем</string>
     <string name="thermal_manual_title">Отключить троттлинг (вручную)</string>
     <string name="thermal_sum_tripped">Сработала аварийная термозащита! Безопасное охлаждение перед повторным запуском.</string>
@@ -204,7 +204,7 @@
     <string name="color_sat_title">Насыщенность цветов</string>
     <string name="color_sat_summary">Аппаратное усиление сочности цветов SurfaceFlinger (1.00x = сток, сброс при перезагрузке)</string>
     <string name="keep_screen_on_title">Не выключать экран при мониторинге</string>
-    <string name="keep_screen_on_summary">Предотвращает затухание экрана, пока открыто приложение Ultra Game Mode+</string>
+    <string name="keep_screen_on_summary">Предотвращает затухание экрана, пока открыто приложение Ultra Game Mode (Ultimate)</string>
     <string name="sec_touch_sampling">Частота опроса тача и отклик</string>
     <string name="touch_gc_unlock_title">Макс. тач-семплинг в GameCube</string>
     <string name="touch_gc_unlock_summary">Разблокирует максимальную частоту опроса сенсора и киберспортивные параметры тача в GameBar</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">ИНТЕРВАЛ</string>
     <string name="dlg_touch_swipe_here">Быстро водите пальцем здесь</string>
     <string name="settings_title">Настройки</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode (Ultimate) · 11.0</string>
     <string name="sec_hud_fps">Плавающий HUD и запись FPS</string>
     <string name="hud_mode_off">Выкл</string>
     <string name="hud_mode_fps">FPS</string>
@@ -323,7 +323,7 @@
     <string name="hook_diag_summary">Просмотр живого журнала работы LSPosed-хуков в процессах GameCube и GameWatch</string>
     <string name="hook_diag_badge">Логи</string>
     <string name="hook_diag_loading">Чтение логов хуков...</string>
-    <string name="hook_diag_empty">Логи хуков Ultra Game Mode+ пока пусты.\n\nПроверьте:\n1. Модуль включён в менеджере LSPosed\n2. В области действия отмечены GameCube, GameWatch и GameSpace\n3. Перезапустите GameCube и откройте любую игру из списка Ultra Game Mode</string>
+    <string name="hook_diag_empty">Логи хуков Ultra Game Mode (Ultimate) пока пусты.\n\nПроверьте:\n1. Модуль включён в менеджере LSPosed\n2. В области действия отмечены GameCube, GameWatch и GameSpace\n3. Перезапустите GameCube и откройте любую игру из списка Ultra Game Mode</string>
     <string name="activity_log_title">Журнал событий</string>
     <string name="activity_log_summary_fmt">Записано событий настройки и защиты за сессию: %1$d</string>
     <string name="activity_log_empty">Событий пока нет.</string>
@@ -372,7 +372,7 @@
     <string name="toast_hud_perm_needed">Разрешите «Поверх других окон» для отображения HUD</string>
     <string name="toast_hud_active">Плавающий HUD включён (двойное нажатие записывает FPS)</string>
     <string name="toast_monster_dynamic">MONSTER+ переключён на Динамический пик</string>
-    <string name="toast_monster_overdrive">MONSTER+ переключён на Экстрим Overdrive</string>
+    <string name="toast_monster_overdrive">MONSTER+ Ultimate: 100% максимальная мощность активна</string>
     <string name="toast_gpu_quality">Применён профиль GPU «Высокое качество»</string>
     <string name="toast_gpu_max_fps">Применён профиль GPU «Макс. FPS»</string>
     <string name="toast_gpu_balanced">Применён сбалансированный профиль GPU</string>

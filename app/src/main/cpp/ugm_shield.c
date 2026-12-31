@@ -14,13 +14,13 @@
 
 /* Persistent ELF symbol & .rodata attribution table surviving DEX decompilation */
 UGM_EXPORT const char UGM_AUTHOR_ATTRIBUTION[] =
-    "UltraGameMode+ Ultimate | Author: Rakibul Islam Rifat / Black Rose";
+    "Ultra Game Mode (Ultimate) | Author: Rakibul Islam Rifat / Black Rose";
 
 UGM_EXPORT const char UGM_AUTHOR_HANDLE[] =
     "Rakibul Islam Rifat (Black Rose)";
 
 UGM_EXPORT const char UGM_BUILD_WATERMARK[] =
-    "BlackRose::RakibulIslamRifat::UltraGameModePlus::v10.4-Ultimate";
+    "BlackRose::RakibulIslamRifat::UltraGameModeUltimate::v11.0";
 
 /* Obfuscated expected release certificate SHA-256 (key = 0x5A ^ idx) */
 static const uint8_t ENC_SIG_HASH[64] = {

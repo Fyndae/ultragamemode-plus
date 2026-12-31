@@ -62,7 +62,7 @@ public final class NativeShield {
                 if (w != null && !w.isEmpty()) return w;
             } catch (Throwable ignored) {}
         }
-        return "UltraGameMode+ Ultimate | Author: Rakibul Islam Rifat / Black Rose";
+        return "Ultra Game Mode (Ultimate) | Author: Rakibul Islam Rifat / Black Rose";
     }
 
     public static String expectedSig() {

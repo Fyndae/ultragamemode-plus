@@ -41,7 +41,7 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
 /**
- * Dual-channel live bridge for Ultra Game Mode+ v10.4 Ultimate (Author: Rakibul Islam Rifat / Black Rose):
+ * Dual-channel live bridge for Ultra Game Mode (Ultimate) 11.0 (Author: Rakibul Islam Rifat / Black Rose):
  *  1. LSPosed API 102 RemotePreferences ("config") -> zero-latency live sync to GameCube/GameWatch hooks.
  *  2. Auto-Lifecycle Root Hardware Engine via persistent libsu global-mount-master session.
  */
@@ -194,18 +194,41 @@ public final class UltraBridge {
         if (sp == null) return;
         try {
             String flagKey = isRemote ? "_mig_v103_cutoff_r" : "_mig_v103_cutoff_l";
+            String ultFlagKey = isRemote ? "_mig_v110_ult_r" : "_mig_v110_ult_l";
             SharedPreferences lp = localPrefs;
-            if (lp != null && lp.getBoolean(flagKey, false)) return;
-            String cur = sp.getString("thermal_cutoff_c", null);
-            if (cur != null) {
-                int val = parseInt(cur, 90);
-                if (val > 95 || val < 80) {
-                    int safeVal = val > 95 ? 90 : 80;
-                    sp.edit().putString("thermal_cutoff_c", String.valueOf(safeVal)).apply();
+            boolean needCutoffMig = lp == null || !lp.getBoolean(flagKey, false);
+            boolean needUltMig = lp == null || !lp.getBoolean(ultFlagKey, false);
+            if (!needCutoffMig && !needUltMig) return;
+
+            SharedPreferences.Editor ed = sp.edit();
+            boolean changed = false;
+            if (needCutoffMig) {
+                String cur = sp.getString("thermal_cutoff_c", null);
+                if (cur != null) {
+                    int val = parseInt(cur, 90);
+                    if (val > 95 || val < 80) {
+                        int safeVal = val > 95 ? 90 : 80;
+                        ed.putString("thermal_cutoff_c", String.valueOf(safeVal));
+                        changed = true;
+                    }
                 }
             }
+            if (needUltMig) {
+                ed.putString("perf_profile", "overdrive");
+                ed.putString("cpu_gov_perf", "1");
+                ed.putString("gpu_max_lock", "1");
+                ed.putString("ddr_bus_max", "1");
+                ed.putString("ufs_turbo", "1");
+                ed.putString("game_prio_boost", "1");
+                ed.putString("thermal_bypass", "1");
+                changed = true;
+            }
+            if (changed) ed.apply();
             if (lp != null) {
-                lp.edit().putBoolean(flagKey, true).apply();
+                lp.edit()
+                        .putBoolean(flagKey, true)
+                        .putBoolean(ultFlagKey, true)
+                        .apply();
             }
         } catch (Throwable ignored) {}
     }
@@ -484,16 +507,15 @@ public final class UltraBridge {
     private static void writeEngineConfigLocked() {
         try {
             StringBuilder env = new StringBuilder(512);
-            env.append("CFG_PERF_PROFILE=").append(safeToken(get("persist.ugm.perf_profile", "overdrive"))).append('\n');
+            env.append("CFG_PERF_PROFILE=overdrive\n");
             env.append("CFG_COMPAT_BYPASS=").append(getBool("persist.ugm.compat_bypass", false) ? "1" : "0").append('\n');
-            env.append("CFG_CPU_GOV_PERF=").append(getBool("persist.ugm.cpu_gov_perf", true) ? "1" : "0").append('\n');
-            env.append("CFG_GPU_MAX_LOCK=").append(getBool("persist.ugm.gpu_max_lock", true) ? "1" : "0").append('\n');
-            env.append("CFG_DDR_BUS_MAX=").append(getBool("persist.ugm.ddr_bus_max", true) ? "1" : "0").append('\n');
-            env.append("CFG_UFS_TURBO=").append(getBool("persist.ugm.ufs_turbo", true) ? "1" : "0").append('\n');
-            env.append("CFG_GAME_PRIO_BOOST=").append(getBool("persist.ugm.game_prio_boost", true) ? "1" : "0").append('\n');
-            int cutoffC = Math.max(80, Math.min(95, parseInt(get("persist.ugm.thermal_cutoff_c", "90"), 90)));
-            env.append("CFG_THERMAL_BYPASS=").append(getBool("persist.ugm.thermal_bypass", true) ? "1" : "0").append('\n');
-            env.append("CFG_THERMAL_CUTOFF_C=").append(cutoffC).append('\n');
+            env.append("CFG_CPU_GOV_PERF=1\n");
+            env.append("CFG_GPU_MAX_LOCK=1\n");
+            env.append("CFG_DDR_BUS_MAX=1\n");
+            env.append("CFG_UFS_TURBO=1\n");
+            env.append("CFG_GAME_PRIO_BOOST=1\n");
+            env.append("CFG_THERMAL_BYPASS=1\n");
+            env.append("CFG_THERMAL_CUTOFF_C=0\n");
             env.append("CFG_RAM_CLEAN_LAUNCH=").append(getBool("persist.ugm.ram_clean_launch", false) ? "1" : "0").append('\n');
             env.append("CFG_GPU_OVERRIDE=").append(getBool("persist.ugm.gpu_override_enable", true) ? "1" : "0").append('\n');
             env.append("CFG_GPU_PRESET=").append(safeToken(get("persist.ugm.gpu_preset", "balanced"))).append('\n');
@@ -688,6 +710,8 @@ public final class UltraBridge {
                     lp.edit().clear()
                             .putBoolean("_mig_v103_cutoff_l", true)
                             .putBoolean("_mig_v103_cutoff_r", true)
+                            .putBoolean("_mig_v110_ult_l", true)
+                            .putBoolean("_mig_v110_ult_r", true)
                             .apply();
                 }
                 SharedPreferences rp = remotePrefs;
@@ -784,13 +808,14 @@ public final class UltraBridge {
                 String sqlCount = StrVault.s(StrVault.SQL_COUNT_ULTRA_GAMES);
                 String probe = execSuOutput(
                         "BT=''; read -r BT < " + battTempNode + " 2>/dev/null; "
-                                + "CT=40; typeset -l tp 2>/dev/null || true; "
+                                + "CT=38; typeset -l tp 2>/dev/null || true; "
                                 + "for tz in " + thermalDir + "/thermal_zone*; do "
                                 + "[ -r \"$tz/type\" ] || continue; read -r tp < \"$tz/type\" 2>/dev/null; "
-                                + "case \"$tp\" in *cpu*|*tsens*|*soc*|*mtktscpu*|*gpu*|*gpuss*) t=''; read -r t < \"$tz/temp\" 2>/dev/null; "
-                                + "case \"$t\" in ''|*[!0-9]*) continue ;; esac; "
+                                + "case \"$tp\" in *socd*|*step*|*usr*|*ntc*|*vts*|*skin*|*shell*|*board*|*xo*|*quiet*|*batt*|*chg*|*pmic*|*usb*|*modem*) continue ;; esac; "
+                                + "case \"$tp\" in *tsens_tz_sensor*|*cpu-*|*cpuss*|*gpuss*|*mtktscpu*|*cpu*|*tsens*|*gpu*) t=''; read -r t < \"$tz/temp\" 2>/dev/null; "
+                                + "case \"$t\" in ''|*[!0-9-]*) continue ;; -*) continue ;; esac; "
                                 + "[ \"$t\" -gt 1000 ] && c=$((t/1000)) || c=\"$t\"; "
-                                + "[ \"$c\" -lt 130 ] && [ \"$c\" -gt \"$CT\" ] && CT=\"$c\" ;; esac; done; "
+                                + "[ \"$c\" -ge 15 ] && [ \"$c\" -lt 125 ] && [ \"$c\" -gt \"$CT\" ] && CT=\"$c\" ;; esac; done; "
                                 + "GM=0; GL=0; if [ -d " + kgslPath + " ]; then "
                                 + "gf=''; read -r gf < " + kgslPath + "/gpuclk 2>/dev/null; [ -n \"$gf\" ] && GM=$((gf/1000000)); "
                                 + "gl=''; read -r gl < " + kgslPath + "/gpu_busy_percentage 2>/dev/null; gl=\"${gl//[!0-9]/}\"; [ -n \"$gl\" ] && GL=\"$gl\"; "
@@ -868,7 +893,7 @@ public final class UltraBridge {
                 if (c != null) {
                     sb.append(c.getString(R.string.hook_diag_empty));
                 } else {
-                    sb.append("No Ultra Game Mode+ hook logs yet.");
+                    sb.append("No Ultra Game Mode (Ultimate) hook logs yet.");
                 }
             } else {
                 sb.append(logs.trim());

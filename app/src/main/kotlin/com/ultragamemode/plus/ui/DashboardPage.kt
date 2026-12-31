@@ -287,23 +287,17 @@ fun DashboardPage(
             )
         }
 
-        // 3. MONSTER+ Auto Mode Profile
+        // 3. MONSTER+ Ultimate Auto Mode Status
         item(key = "dash_monster_tier") {
             SectionHeader(stringResource(R.string.sec_originos_auto_mode))
             SettingsGroupCard {
-                UltraSegmentedRow(
-                    state = state,
-                    key = "persist.ugm.perf_profile",
-                    defaultValue = "overdrive",
+                UltraActionRow(
                     title = stringResource(R.string.monster_tier_title),
                     summary = stringResource(R.string.monster_tier_summary),
-                    values = listOf("monster", "overdrive"),
-                    labels = listOf(
-                        stringResource(R.string.monster_tier_dynamic),
-                        stringResource(R.string.monster_tier_overdrive)
-                    ),
-                    onSelected = { state.applyPerfProfile(it) },
-                    showDivider = false
+                    badge = stringResource(R.string.monster_tier_overdrive),
+                    badgeColor = UltraPalette.overdrive(isDark),
+                    showDivider = false,
+                    onClick = { state.applyPerfProfile("overdrive") }
                 )
             }
         }

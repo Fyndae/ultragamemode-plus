@@ -43,7 +43,7 @@
     <string name="sec_status_verified">Đã xác thực chữ ký APK (SHA-256)</string>
     <string name="sec_status_tampered">Kiểm tra toàn vẹn thất bại</string>
     <string name="toast_blocked_tamper">Đã chặn: Xác thực toàn vẹn APK thất bại</string>
-    <string name="dash_subtitle">v10.4 Ultimate · Bảng điều khiển</string>
+    <string name="dash_subtitle">11.0 · Bảng điều khiển</string>
     <string name="pill_thermal_guard">BẢO VỆ NHIỆT</string>
     <string name="pill_manual">THỦ CÔNG</string>
     <string name="pill_overdrive">OVERDRIVE</string>
@@ -70,10 +70,10 @@
     <string name="dash_standby_safe_note">Chế độ chờ · An toàn cho Root tạm thời (mọi tinh chỉnh tự khôi phục gốc khi khởi động lại)</string>
     <string name="sec_live_power_telemetry">Đo dòng nguồn thời gian thực</string>
     <string name="sec_originos_auto_mode">Chế độ tự động OriginOS</string>
-    <string name="monster_tier_title">Mức tăng tốc MONSTER+</string>
-    <string name="monster_tier_summary">Tự động kích hoạt trong game thuộc Ultra Game Mode khi chọn MONSTER+ ở thanh bên. Tinh chỉnh xung nhịp tại mục CPU/GPU và bộ nhớ tại Nguồn &amp; RAM.</string>
+    <string name="monster_tier_title">Động cơ tối thượng MONSTER+</string>
+    <string name="monster_tier_summary" formatted="false">Khóa 100% sức mạnh tối đa CPU, GPU, DDR/LLCC/L3, UFS &amp; luồng dựng hình với 0% bóp hiệu năng nhiệt khi chọn MONSTER+ ở GameBar. Chế độ Cân bằng giữ nguyên 100% gốc.</string>
     <string name="monster_tier_dynamic">Đỉnh linh hoạt</string>
-    <string name="monster_tier_overdrive">Cực hạn Overdrive</string>
+    <string name="monster_tier_overdrive">100% MAX</string>
     <string name="sec_quick_toggles">Công tắc nhanh</string>
     <string name="quick_hz_title_fmt">Mở khóa tần số quét tối đa (%1$d Hz)</string>
     <string name="quick_hz_locked_fmt">Đã khóa ở %1$d Hz qua SurfaceFlinger</string>
@@ -83,7 +83,7 @@
     <string name="quick_hud_idle_sum">Hiển thị FPS, xung CPU/GPU, nhiệt độ &amp; công suất Direct Drive</string>
     <string name="cg_title">CPU / GPU</string>
     <string name="cg_sub_active_fmt">Đang chạy thủ công · Bảo vệ nhiệt %1$d°C</string>
-    <string name="cg_sub_default">Kiểm soát nhiệt, MONSTER+ &amp; xung nhịp thủ công</string>
+    <string name="cg_sub_default">Xung nhịp CPU / GPU thủ công &amp; Kiểm soát nhiệt</string>
     <string name="sec_thermal_control">Kiểm soát nhiệt độ</string>
     <string name="thermal_manual_title">Tắt giới hạn nhiệt (Thủ công)</string>
     <string name="thermal_sum_tripped">Đã kích hoạt ngắt khẩn cấp do quá nhiệt! Đang hạ nhiệt an toàn trước khi bật lại.</string>
@@ -204,7 +204,7 @@
     <string name="color_sat_title">Độ bão hòa màu sắc</string>
     <string name="color_sat_summary">Tăng độ rực màu trực tiếp qua SurfaceFlinger (1.00x = mặc định, tự đặt lại khi khởi động lại)</string>
     <string name="keep_screen_on_title">Giữ sáng màn hình khi theo dõi</string>
-    <string name="keep_screen_on_summary">Ngăn màn hình tự tắt khi đang mở giao diện Ultra Game Mode+</string>
+    <string name="keep_screen_on_summary">Ngăn màn hình tự tắt khi đang mở giao diện Ultra Game Mode (Ultimate)</string>
     <string name="sec_touch_sampling">Tần số lấy mẫu cảm ứng &amp; Phản hồi</string>
     <string name="touch_gc_unlock_title">Mở khóa cảm ứng tối đa GameCube</string>
     <string name="touch_gc_unlock_summary">Mở khóa mức lấy mẫu cảm ứng cao nhất &amp; thông số thi đấu chuyên nghiệp trong GameBar OriginOS</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">CHU KỲ</string>
     <string name="dlg_touch_swipe_here">Vuốt thật nhanh tại đây</string>
     <string name="settings_title">Cài đặt</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode (Ultimate) · 11.0</string>
     <string name="sec_hud_fps">HUD nổi &amp; Thống kê FPS</string>
     <string name="hud_mode_off">Tắt</string>
     <string name="hud_mode_fps">Chỉ FPS</string>
@@ -323,7 +323,7 @@
     <string name="hook_diag_summary">Kiểm tra nhật ký hoạt động LSPosed trực tiếp trong GameCube &amp; GameWatch</string>
     <string name="hook_diag_badge">Nhật ký</string>
     <string name="hook_diag_loading">Đang đọc nhật ký hook...</string>
-    <string name="hook_diag_empty">Chưa có nhật ký hook Ultra Game Mode+.\n\nHãy kiểm tra:\n1. Đã bật Ultra Game Mode+ trong LSPosed\n2. Phạm vi (Scope) đã chọn GameCube, GameWatch &amp; GameSpace\n3. Khởi động lại GameCube &amp; mở một game đã thêm vào Ultra Game Mode</string>
+    <string name="hook_diag_empty">Chưa có nhật ký hook Ultra Game Mode (Ultimate).\n\nHãy kiểm tra:\n1. Đã bật Ultra Game Mode (Ultimate) trong LSPosed\n2. Phạm vi (Scope) đã chọn GameCube, GameWatch &amp; GameSpace\n3. Khởi động lại GameCube &amp; mở một game đã thêm vào Ultra Game Mode</string>
     <string name="activity_log_title">Nhật ký hoạt động</string>
     <string name="activity_log_summary_fmt">Đã ghi nhận %1$d sự kiện tinh chỉnh &amp; bảo vệ an toàn trong phiên này</string>
     <string name="activity_log_empty">Chưa có sự kiện nào được ghi lại.</string>
@@ -372,7 +372,7 @@
     <string name="toast_hud_perm_needed">Hãy cấp quyền \'Hiển thị trên ứng dụng khác\' để bật HUD nổi</string>
     <string name="toast_hud_active">HUD nổi đã bật (chạm đúp viên thuốc để ghi FPS)</string>
     <string name="toast_monster_dynamic">Đã đặt MONSTER+ thành Đỉnh linh hoạt</string>
-    <string name="toast_monster_overdrive">Đã đặt MONSTER+ thành Cực hạn Overdrive</string>
+    <string name="toast_monster_overdrive">MONSTER+ Ultimate 100% Công suất tối đa đã sẵn sàng</string>
     <string name="toast_gpu_quality">Đã áp dụng cấu hình GPU Chất lượng cao</string>
     <string name="toast_gpu_max_fps">Đã áp dụng cấu hình GPU FPS tối đa</string>
     <string name="toast_gpu_balanced">Đã áp dụng cấu hình GPU Cân bằng</string>

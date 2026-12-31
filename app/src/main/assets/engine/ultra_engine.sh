@@ -1,11 +1,12 @@
 #!/system/bin/sh
 # ==============================================================================
-# Ultra Game Mode+ v10.4 Ultimate — Auto-Triggered Hardware & GPU Engine
+# Ultra Game Mode (Ultimate) 11.0 — Auto-Triggered Ultimate Hardware & GPU Engine
 # Author: Rakibul Islam Rifat / Black Rose | OriginOS 4/5/6/7 | Snapdragon & Dimensity
 #
 # AUTO-LIFECYCLE:
 #  - Auto-starts strictly when an Ultra Game Mode app starts (is_game_mode=1)
-#  - Enforces real CPU/GPU (CFG_THERMAL_CUTOFF_C, default 90C, max 95C) + Battery (46C) cutoff with hysteresis
+#  - MONSTER+ Mode = 100% Ultimate Maximum Power & Zero Thermal Throttling
+#  - Balanced Mode = 100% Pure Stock Dynamic Scaling & Stock Thermal Control
 #  - Restores 100% stock hardware state, clears temporary GPU props, and EXITS outside games
 # ==============================================================================
 
@@ -16,17 +17,26 @@ STATUS_FILE="/data/local/tmp/ugm_telemetry.txt"
 PIDFILE="/data/local/tmp/ugm_engine.pid"
 STOCK_DIR="/data/local/tmp/ugm_stock_caps"
 HW_CACHE="/data/local/tmp/ugm_hw_cache.env"
-HW_CACHE_VER="1040"
+HW_CACHE_VER="1100"
 MANUAL_ENV="/data/local/tmp/ugm_manual_active.env"
 DS_STATE_FILE="/data/local/tmp/ugm_last_ds"
 
 CPU_BASE="/sys/devices/system/cpu/cpufreq"
+CPUFREQ_BOOST="/sys/devices/system/cpu/cpufreq/boost"
 MSM_PERF="/sys/kernel/msm_performance/parameters/cpu_max_freq"
+MSM_PERF_MOD="/sys/module/msm_performance/parameters/cpu_max_freq"
 KGSL="/sys/class/kgsl/kgsl-3d0"
 THERMAL_DIR="/sys/class/thermal"
 BATT_TEMP="/sys/class/power_supply/battery/temp"
 FAS_DIR="/sys/rsc/fas"
 CPUCAP_NOTIF="/sys/rsc/cpucap_notif"
+SVP_PID="/sys/rsc/svp/imp_pid"
+PEM_THML="/proc/pem/thml_type"
+HEAT_QUOTA="/dev/cpuctl/heatlimit/cpu.cfs_quota_us"
+HEAT_CPUS="/dev/cpuset/heatlimit/cpus"
+UCLAMP_RESET="/proc/uclamp/reset"
+TSHELL_EN="/sys/class/tshell/shelltemp_en"
+TSHELL_AMB="/sys/class/tshell/amb_enable"
 
 DE_GPU_CFG="/data/user_de/0/com.vivo.gamecube/files/ultra_gpu_cfg"
 CE_GPU_CFG="/data/data/com.vivo.gamecube/files/ultra_gpu_cfg"
@@ -135,10 +145,8 @@ CFG_NATIVE_RT_ONLY=0
 
 sanitize_cutoff_c() {
     case "$CFG_THERMAL_CUTOFF_C" in
-        ''|*[!0-9]*) CFG_THERMAL_CUTOFF_C=90 ;;
+        ''|*[!0-9]*) CFG_THERMAL_CUTOFF_C=0 ;;
     esac
-    [ "$CFG_THERMAL_CUTOFF_C" -lt 80 ] && CFG_THERMAL_CUTOFF_C=80
-    [ "$CFG_THERMAL_CUTOFF_C" -gt 95 ] && CFG_THERMAL_CUTOFF_C=95
 }
 
 load_config() {
@@ -220,6 +228,28 @@ if [ "$CACHE_OK" != "1" ]; then
         printf "%s" "$mfloor" > "$STOCK_DIR/${pname}.mfloor"
     done
 
+    # Discover core_ctl hotplug / core-isolation controllers
+    CORE_CTL_DIRS=""
+    CORE_CTL_LOCK_NODES=""
+    for cc in /sys/devices/system/cpu/cpu*/core_ctl; do
+        [ -d "$cc" ] && [ -f "$cc/enable" ] || continue
+        cc_cpu="${cc%/core_ctl}"; cc_cpu="${cc_cpu##*/}"
+        CORE_CTL_DIRS="$CORE_CTL_DIRS $cc"
+        CORE_CTL_LOCK_NODES="$CORE_CTL_LOCK_NODES $cc/enable"
+        [ -f "$cc/min_cpus" ] && CORE_CTL_LOCK_NODES="$CORE_CTL_LOCK_NODES $cc/min_cpus"
+        cc_max=""; cc_min=""; cc_en=""
+        [ -f "$cc/max_cpus" ] && read -r cc_max < "$cc/max_cpus" 2>/dev/null
+        if [ ! -f "/data/local/tmp/ugm_hw_dirty" ] || [ ! -f "$STOCK_DIR/corectl_${cc_cpu}.en" ]; then
+            read -r cc_en < "$cc/enable" 2>/dev/null
+            [ -f "$cc/min_cpus" ] && read -r cc_min < "$cc/min_cpus" 2>/dev/null
+            [ -f "/data/local/tmp/ugm_hw_dirty" ] && cc_en="1"
+            [ -z "$cc_en" ] && cc_en="1"
+            printf "%s" "$cc_en" > "$STOCK_DIR/corectl_${cc_cpu}.en"
+            [ -n "$cc_min" ] && printf "%s" "$cc_min" > "$STOCK_DIR/corectl_${cc_cpu}.min"
+        fi
+        [ -n "$cc_max" ] && printf "%s" "$cc_max" > "$STOCK_DIR/corectl_${cc_cpu}.max"
+    done
+
     # Discover GPU (Qualcomm Adreno KGSL or MediaTek Mali / GED / gpufreqv2)
     GPU_VENDOR="Unknown"
     GPU_DEVFREQ=""
@@ -234,6 +264,7 @@ if [ "$CACHE_OK" != "1" ]; then
     GPU_M_FLOOR_LVL=8
     GPU_STOCK_GOV=""
     GPU_STOCK_THROTTLE="1"
+    GPU_STOCK_IDLE_TIMER="80"
 
     if [ -d "$KGSL" ]; then
         GPU_VENDOR="Adreno"
@@ -243,9 +274,15 @@ if [ "$CACHE_OK" != "1" ]; then
         read -r nlvl < "$KGSL/num_pwrlevels" 2>/dev/null
         if [ -n "$nlvl" ] && [ "$nlvl" -gt 1 ] 2>/dev/null; then GPU_LOWEST_LVL=$(( nlvl - 1 )); fi
         read -r GPU_STOCK_DEF < "$KGSL/default_pwrlevel" 2>/dev/null
-        [ -z "$GPU_STOCK_DEF" ] && GPU_STOCK_DEF="$GPU_LOWEST_LVL"
+        [ -z "$GPU_STOCK_DEF" ] || [ "$GPU_STOCK_DEF" = "0" ] && GPU_STOCK_DEF="$GPU_LOWEST_LVL"
         [ -f "$KGSL/throttling" ] && read -r GPU_STOCK_THROTTLE < "$KGSL/throttling" 2>/dev/null
-        [ -z "$GPU_STOCK_THROTTLE" ] && GPU_STOCK_THROTTLE="1"
+        [ -z "$GPU_STOCK_THROTTLE" ] || [ "$GPU_STOCK_THROTTLE" = "0" ] && GPU_STOCK_THROTTLE="1"
+        if [ -f "$KGSL/idle_timer" ]; then
+            read -r GPU_STOCK_IDLE_TIMER < "$KGSL/idle_timer" 2>/dev/null
+            if [ -z "$GPU_STOCK_IDLE_TIMER" ] || [ "$GPU_STOCK_IDLE_TIMER" -ge 2000 ] 2>/dev/null; then
+                GPU_STOCK_IDLE_TIMER="80"
+            fi
+        fi
         [ -f "$GPU_DEVFREQ/governor" ] && read -r GPU_STOCK_GOV < "$GPU_DEVFREQ/governor" 2>/dev/null
         [ "$GPU_STOCK_GOV" = "performance" ] && GPU_STOCK_GOV="msm-adreno-tz"
     else
@@ -292,7 +329,29 @@ if [ "$CACHE_OK" != "1" ]; then
         [ "$GPU_M_FLOOR_LVL" -gt "$GPU_LOWEST_LVL" ] && GPU_M_FLOOR_LVL="$GPU_LOWEST_LVL"
     fi
 
-    # Discover DDR / LLCC / L3 / Bus BW nodes (Snapdragon bus_dcvs + devfreq + MediaTek)
+    # Discover DDR / LLCC / L3 / DDRQOS Bus BW groups & voters (true silicon hw_max_freq + boost_freq!)
+    BUS_GROUPS=""
+    BUS_BOOST_FILES=""
+    for bg in /sys/devices/system/cpu/bus_dcvs/DDR /sys/devices/system/cpu/bus_dcvs/L3 /sys/devices/system/cpu/bus_dcvs/LLCC /sys/devices/system/cpu/bus_dcvs/DDRQOS; do
+        [ -d "$bg" ] || continue
+        gname="${bg##*/}"
+        ghw_max=""; ghw_min=""; gboost=""
+        [ -f "$bg/hw_max_freq" ] && read -r ghw_max < "$bg/hw_max_freq" 2>/dev/null
+        [ -f "$bg/hw_min_freq" ] && read -r ghw_min < "$bg/hw_min_freq" 2>/dev/null
+        if [ -f "$bg/boost_freq" ] && [ -n "$ghw_max" ] && [ "$ghw_max" -gt 0 ] 2>/dev/null; then
+            if [ ! -f "/data/local/tmp/ugm_hw_dirty" ] || [ ! -f "$STOCK_DIR/bus_grp_${gname}.sboost" ]; then
+                read -r gboost < "$bg/boost_freq" 2>/dev/null
+                if [ -z "$gboost" ] || [ -f "/data/local/tmp/ugm_hw_dirty" ] || [ "$gboost" = "$ghw_max" ]; then
+                    gboost="${ghw_min:-0}"
+                fi
+                printf "%s" "$gboost" > "$STOCK_DIR/bus_grp_${gname}.sboost"
+            fi
+            printf "%s" "$ghw_max" > "$STOCK_DIR/bus_grp_${gname}.hwmax"
+            BUS_GROUPS="$BUS_GROUPS $bg"
+            BUS_BOOST_FILES="$BUS_BOOST_FILES $bg/boost_freq"
+        fi
+    done
+
     BUS_NODES=""
     BUS_RW_FILES=""
     typeset -l bname_l 2>/dev/null || true
@@ -300,33 +359,95 @@ if [ "$CACHE_OK" != "1" ]; then
         [ -d "$d" ] || continue
         [ -f "$d/min_freq" ] && [ -f "$d/max_freq" ] || continue
         bname_l="${d##*/}"
+        p_hw_max=""; p_hw_min=""
         case "$d" in
             /sys/devices/system/cpu/bus_dcvs/*)
+                p_dir="${d%/*}"
+                [ -f "$p_dir/hw_max_freq" ] && read -r p_hw_max < "$p_dir/hw_max_freq" 2>/dev/null
+                [ -f "$p_dir/hw_min_freq" ] && read -r p_hw_min < "$p_dir/hw_min_freq" 2>/dev/null
                 ;;
             *)
                 case "$bname_l" in
-                    *kgsl-3d0*|*mali*|*gpufreq*) continue ;;
+                    *kgsl-3d0*|*mali*|*gpufreq*|*ufshc*) continue ;;
                     *ddr*|*llcc*|*l3*|*bw*|*memlat*|*gpubw*|*bus*|*dram*|*busmon*) ;;
                     *) continue ;;
                 esac
+                if [ -f "$d/available_frequencies" ]; then
+                    av_b=""
+                    read -r av_b < "$d/available_frequencies" 2>/dev/null
+                    for bf in $av_b; do
+                        case "$bf" in ''|*[!0-9]*) continue ;; esac
+                        if [ -z "$p_hw_max" ] || [ "$bf" -gt "$p_hw_max" ]; then p_hw_max="$bf"; fi
+                        if [ -z "$p_hw_min" ] || [ "$bf" -lt "$p_hw_min" ]; then p_hw_min="$bf"; fi
+                    done
+                fi
                 ;;
         esac
         bmin=""; bmax=""
         read -r bmin < "$d/min_freq" 2>/dev/null
         read -r bmax < "$d/max_freq" 2>/dev/null
-        if [ -n "$bmax" ] && [ "$bmax" -gt 0 ] 2>/dev/null; then
+        bpeak="$p_hw_max"
+        [ -z "$bpeak" ] && bpeak="$bmax"
+        if [ -n "$bpeak" ] && [ "$bpeak" -gt 0 ] 2>/dev/null; then
             safe_b="${d//[!A-Za-z0-9_]/_}"
-            printf "%s" "$bmin" > "$STOCK_DIR/bus_${safe_b}.min"
-            printf "%s" "$bmax" > "$STOCK_DIR/bus_${safe_b}.max"
+            if [ ! -f "/data/local/tmp/ugm_hw_dirty" ] || [ ! -f "$STOCK_DIR/bus_${safe_b}.smax" ]; then
+                s_bmin="$bmin"
+                if [ -f "/data/local/tmp/ugm_hw_dirty" ] && [ -n "$p_hw_min" ]; then
+                    s_bmin="$p_hw_min"
+                elif [ "$s_bmin" = "$bpeak" ] && [ -n "$p_hw_min" ] && [ "$p_hw_min" != "$bpeak" ]; then
+                    s_bmin="$p_hw_min"
+                fi
+                s_bmax="$bmax"
+                [ -z "$s_bmax" ] && s_bmax="$bpeak"
+                printf "%s" "$s_bmin" > "$STOCK_DIR/bus_${safe_b}.min"
+                printf "%s" "$s_bmax" > "$STOCK_DIR/bus_${safe_b}.smax"
+            fi
+            printf "%s" "$bpeak" > "$STOCK_DIR/bus_${safe_b}.max"
             BUS_NODES="$BUS_NODES $d"
             BUS_RW_FILES="$BUS_RW_FILES $d/min_freq $d/max_freq"
         fi
     done
 
-    # Discover UFS clock scaling nodes
+    # Discover UFS clock scaling, clock gating & UFS devfreq nodes (supports nested SM8650/SM8750 paths!)
     UFS_CLK_NODES=""
-    for u in /sys/devices/platform/soc/*.ufshc/clkscale_enable /sys/devices/platform/*.ufshc/clkscale_enable /sys/class/scsi_host/host*/../../../clkscale_enable; do
-        [ -f "$u" ] && UFS_CLK_NODES="$UFS_CLK_NODES $u"
+    for u in \
+        /sys/devices/platform/soc/*/*ufshc*/clkscale_enable \
+        /sys/devices/platform/soc/*.ufshc/clkscale_enable \
+        /sys/devices/platform/*/*ufshc*/clkscale_enable \
+        /sys/devices/platform/*.ufshc/clkscale_enable \
+        /sys/bus/platform/drivers/ufshcd*/*/clkscale_enable \
+        /sys/devices/platform/soc/*/*ufshc*/clkgate_enable \
+        /sys/devices/platform/soc/*.ufshc/clkgate_enable \
+        /sys/bus/platform/drivers/ufshcd*/*/clkgate_enable \
+        /sys/class/scsi_host/host*/../../../clkscale_enable; do
+        [ -f "$u" ] || continue
+        case " $UFS_CLK_NODES " in
+            *" $u "*) ;;
+            *) UFS_CLK_NODES="$UFS_CLK_NODES $u" ;;
+        esac
+    done
+
+    UFS_DEVFREQ_NODES=""
+    for ud in /sys/class/devfreq/*ufshc* /sys/devices/platform/soc/*/*ufshc*/devfreq/* /sys/devices/platform/soc/*.ufshc/devfreq/*; do
+        [ -d "$ud" ] && [ -f "$ud/min_freq" ] && [ -f "$ud/max_freq" ] || continue
+        case " $UFS_DEVFREQ_NODES " in *" $ud "*) continue ;; esac
+        umin=""; umax=""; uavail=""
+        read -r umin < "$ud/min_freq" 2>/dev/null
+        read -r umax < "$ud/max_freq" 2>/dev/null
+        if [ -f "$ud/available_frequencies" ]; then
+            read -r uavail < "$ud/available_frequencies" 2>/dev/null
+            for uf in $uavail; do
+                case "$uf" in ''|*[!0-9]*) continue ;; esac
+                if [ -z "$umax" ] || [ "$uf" -gt "$umax" ]; then umax="$uf"; fi
+                if [ -z "$umin" ] || [ "$uf" -lt "$umin" ]; then umin="$uf"; fi
+            done
+        fi
+        if [ -n "$umax" ] && [ "$umax" -gt 0 ] 2>/dev/null; then
+            safe_u="${ud//[!A-Za-z0-9_]/_}"
+            printf "%s" "$umin" > "$STOCK_DIR/ufsdf_${safe_u}.min"
+            printf "%s" "$umax" > "$STOCK_DIR/ufsdf_${safe_u}.max"
+            UFS_DEVFREQ_NODES="$UFS_DEVFREQ_NODES $ud"
+        fi
     done
 
     # Discover ALL cooling devices affecting CPU, GPU, DDR, UFS, or Display FPS
@@ -350,22 +471,33 @@ if [ "$CACHE_OK" != "1" ]; then
     done
 
     # Discover ALL thermal zones controlling CPU/GPU/FPS/DDR/skin (by name AND by cdev binding!)
+    # Strictly exclude virtual threshold zones (e.g. socd reporting 74C at idle!) from CPU_TEMP_ZONES.
     SOFT_ZONES=""
     CPU_TEMP_ZONES=""
+    CPU_TEMP_FALLBACK=""
     typeset -l ztype_l 2>/dev/null || true
     typeset -l cdev_l 2>/dev/null || true
     for tz in "$THERMAL_DIR"/thermal_zone*; do
         [ -d "$tz" ] || continue
         ztype_l=""
         read -r ztype_l < "$tz/type" 2>/dev/null
-        case "$ztype_l" in *cpu*|*tsens*|*soc*|*mtktscpu*|*gpu*|*gpuss*) CPU_TEMP_ZONES="$CPU_TEMP_ZONES $tz/temp" ;; esac
+        case "$ztype_l" in
+            *socd*|*step*|*usr*|*ntc*|*vts*|*skin*|*shell*|*board*|*xo*|*quiet*|*batt*|*chg*|*charge*|*vbat*|*ibat*|*pmic*|*usb*|*modem*|*mdmss*|*pa*|*wls*|*qgauge*|*flash*|*cam*|*wlan*|*wifi*|*disp*|*panel*)
+                ;;
+            *tsens_tz_sensor*|*cpu-*|*cpuss*|*gpuss*|*mtktscpu*|*soc_max*)
+                [ -f "$tz/temp" ] && CPU_TEMP_ZONES="$CPU_TEMP_ZONES $tz/temp"
+                ;;
+            *cpu*|*tsens*|*gpu*)
+                [ -f "$tz/temp" ] && CPU_TEMP_FALLBACK="$CPU_TEMP_FALLBACK $tz/temp"
+                ;;
+        esac
         [ -f "$tz/mode" ] || continue
         case "$ztype_l" in
-            *batt*|*chg*|*charge*|*vbat*|*ibat*|*usb*|*flash*|*modem*|*mdmss*|*pa*|*wls*|*qgauge*) continue ;;
+            *batt*|*chg*|*charge*|*vbat*|*ibat*|*pmic*|*usb*|*flash*|*modem*|*mdmss*|*pa*|*wls*|*qgauge*) continue ;;
         esac
         matched=0
         case "$ztype_l" in
-            *skin*|*shell*|*board*|*quiet*|*xo*|*cpu*|*gpu*|*gpuss*|*ddr*|*nsp*|*video*|*sys-therm*|*tshell*|*ap_ntc*|*mtkts*|*socd*|*soc*)
+            *skin*|*shell*|*board*|*quiet*|*xo*|*cpu*|*gpu*|*gpuss*|*ddr*|*nsp*|*video*|*sys-therm*|*tshell*|*ap_ntc*|*mtkts*|*socd*|*soc*|*tsens*|*ufs*)
                 matched=1 ;;
         esac
         if [ "$matched" = "0" ] && [ -e "$tz/cdev0" ]; then
@@ -382,6 +514,7 @@ if [ "$CACHE_OK" != "1" ]; then
         fi
         [ "$matched" = "1" ] && SOFT_ZONES="$SOFT_ZONES $tz/mode"
     done
+    [ -z "$CPU_TEMP_ZONES" ] && CPU_TEMP_ZONES="$CPU_TEMP_FALLBACK"
 
     # Discover thermal daemons ONLY (NEVER stop Vivo vdtf / vivoperfservice / vivosymphony / perfservice on OriginOS 7!)
     THERMAL_SVCS=""
@@ -394,31 +527,62 @@ if [ "$CACHE_OK" != "1" ]; then
         [ -n "$st" ] && THERMAL_SVCS="$THERMAL_SVCS $svc"
     done
 
-    STOCK_FLA=""; STOCK_FAS=""; STOCK_FAS_MEM=""; STOCK_FAS_GC_LIMIT=""
-    STOCK_SCHED_BOOST="0"; STOCK_SWAPPINESS="100"; STOCK_VFS_PRESSURE="100"
+    STOCK_FLA=""; STOCK_FAS=""; STOCK_FAS_MEM=""; STOCK_FAS_GC_LIMIT=""; STOCK_FAS_GC_UCLAMP=""
+    STOCK_PEM_THML="0"; STOCK_TSHELL_EN="1"; STOCK_TSHELL_AMB="1"
+    STOCK_HEAT_QUOTA="-1"; STOCK_HEAT_CPUS="0-7"
+    STOCK_CPUFREQ_BOOST="0"; STOCK_SCHED_BOOST="0"
+    STOCK_WALT_FMAX=""; STOCK_WALT_ASYM=""; STOCK_WALT_CPL=""
+    STOCK_CS_TOP="0-7"; STOCK_CS_FG="0-7"; STOCK_CS_BG="0-3"; STOCK_CS_SBG="0-3"
+    STOCK_SWAPPINESS="100"; STOCK_VFS_PRESSURE="100"
     if [ ! -f "/data/local/tmp/ugm_hw_dirty" ] && [ ! -f "$MANUAL_ENV" ]; then
         read -r STOCK_FLA < "$FAS_DIR/fla_enable" 2>/dev/null
         read -r STOCK_FAS < "$FAS_DIR/enable" 2>/dev/null
         read -r STOCK_FAS_MEM < "$FAS_DIR/fas_mem/enable" 2>/dev/null
         read -r STOCK_FAS_GC_LIMIT < "$FAS_DIR/fas_gc_freq_limit" 2>/dev/null
+        read -r STOCK_FAS_GC_UCLAMP < "$FAS_DIR/fas_gc_uclamp" 2>/dev/null
+        [ -f "$PEM_THML" ] && read -r STOCK_PEM_THML < "$PEM_THML" 2>/dev/null
+        [ -f "$TSHELL_EN" ] && read -r STOCK_TSHELL_EN < "$TSHELL_EN" 2>/dev/null
+        [ -f "$TSHELL_AMB" ] && read -r STOCK_TSHELL_AMB < "$TSHELL_AMB" 2>/dev/null
+        [ -f "$HEAT_QUOTA" ] && read -r STOCK_HEAT_QUOTA < "$HEAT_QUOTA" 2>/dev/null
+        [ -f "$HEAT_CPUS" ] && read -r STOCK_HEAT_CPUS < "$HEAT_CPUS" 2>/dev/null
+        [ -f "$CPUFREQ_BOOST" ] && read -r STOCK_CPUFREQ_BOOST < "$CPUFREQ_BOOST" 2>/dev/null
         read -r STOCK_SCHED_BOOST < /proc/sys/kernel/sched_boost 2>/dev/null
+        [ -f /proc/sys/walt/sched_fmax_cap ] && read -r STOCK_WALT_FMAX < /proc/sys/walt/sched_fmax_cap 2>/dev/null
+        [ -f /proc/sys/walt/sched_asymcap_boost ] && read -r STOCK_WALT_ASYM < /proc/sys/walt/sched_asymcap_boost 2>/dev/null
+        [ -f /proc/sys/walt/sched_conservative_pl ] && read -r STOCK_WALT_CPL < /proc/sys/walt/sched_conservative_pl 2>/dev/null
+        [ -f /dev/cpuset/top-app/cpus ] && read -r STOCK_CS_TOP < /dev/cpuset/top-app/cpus 2>/dev/null
+        [ -f /dev/cpuset/foreground/cpus ] && read -r STOCK_CS_FG < /dev/cpuset/foreground/cpus 2>/dev/null
+        [ -f /dev/cpuset/background/cpus ] && read -r STOCK_CS_BG < /dev/cpuset/background/cpus 2>/dev/null
+        [ -f /dev/cpuset/system-background/cpus ] && read -r STOCK_CS_SBG < /dev/cpuset/system-background/cpus 2>/dev/null
         read -r STOCK_SWAPPINESS < /proc/sys/vm/swappiness 2>/dev/null
         read -r STOCK_VFS_PRESSURE < /proc/sys/vm/vfs_cache_pressure 2>/dev/null
-        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
+        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue /sys/block/sdd/queue /sys/block/sde/queue /sys/block/sdf/queue; do
             [ -d "$q" ] || continue
             bdev="${q%/queue}"; bdev="${bdev##*/}"
             v=""; read -r v < "$q/iostats" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.iostats"
             v=""; read -r v < "$q/read_ahead_kb" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.ra"
             v=""; read -r v < "$q/nr_requests" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.nr"
+            v=""; read -r v < "$q/rq_affinity" 2>/dev/null; [ -n "$v" ] && printf "%s" "$v" > "$STOCK_DIR/ufs_${bdev}.rqa"
         done
     fi
     [ -z "$STOCK_FLA" ] && STOCK_FLA="1"
     [ -z "$STOCK_FAS" ] && STOCK_FAS="0"
     [ -z "$STOCK_FAS_MEM" ] && STOCK_FAS_MEM="1"
     [ -z "$STOCK_FAS_GC_LIMIT" ] && STOCK_FAS_GC_LIMIT="1"
+    [ -z "$STOCK_FAS_GC_UCLAMP" ] && STOCK_FAS_GC_UCLAMP="1"
+    case "$STOCK_PEM_THML" in ''|17|*[!0-9-]*) STOCK_PEM_THML="0" ;; esac
+    [ -z "$STOCK_TSHELL_EN" ] && STOCK_TSHELL_EN="1"
+    [ -z "$STOCK_TSHELL_AMB" ] && STOCK_TSHELL_AMB="1"
+    [ -z "$STOCK_HEAT_QUOTA" ] && STOCK_HEAT_QUOTA="-1"
+    [ -z "$STOCK_HEAT_CPUS" ] && STOCK_HEAT_CPUS="0-7"
+    [ -z "$STOCK_CPUFREQ_BOOST" ] && STOCK_CPUFREQ_BOOST="0"
     [ -z "$STOCK_SCHED_BOOST" ] && STOCK_SCHED_BOOST="0"
-    [ -z "$STOCK_SWAPPINESS" ] && STOCK_SWAPPINESS="100"
-    [ -z "$STOCK_VFS_PRESSURE" ] && STOCK_VFS_PRESSURE="100"
+    [ -z "$STOCK_CS_TOP" ] && STOCK_CS_TOP="0-7"
+    [ -z "$STOCK_CS_FG" ] && STOCK_CS_FG="0-7"
+    [ -z "$STOCK_CS_BG" ] && STOCK_CS_BG="0-3"
+    [ -z "$STOCK_CS_SBG" ] && STOCK_CS_SBG="0-3"
+    case "$STOCK_SWAPPINESS" in ''|*[!0-9]*) STOCK_SWAPPINESS="100" ;; *) [ "$STOCK_SWAPPINESS" -lt 15 ] && STOCK_SWAPPINESS="100" ;; esac
+    case "$STOCK_VFS_PRESSURE" in ''|*[!0-9]*) STOCK_VFS_PRESSURE="100" ;; *) [ "$STOCK_VFS_PRESSURE" -lt 20 ] && STOCK_VFS_PRESSURE="100" ;; esac
     printf "1" > "$STOCK_DIR/.ready" 2>/dev/null
 
     # Persist hardware cache for this boot (<15ms reload on next game launch!)
@@ -432,6 +596,8 @@ if [ "$CACHE_OK" != "1" ]; then
         printf "HAS_BYPASS_HW='%s'\n" "$HAS_BYPASS_HW"
         printf "POLICIES='%s'\n" "$POLICIES"
         printf "CPU_LOCK_NODES='%s'\n" "$CPU_LOCK_NODES"
+        printf "CORE_CTL_DIRS='%s'\n" "$CORE_CTL_DIRS"
+        printf "CORE_CTL_LOCK_NODES='%s'\n" "$CORE_CTL_LOCK_NODES"
         printf "GPU_VENDOR='%s'\n" "$GPU_VENDOR"
         printf "GPU_DEVFREQ='%s'\n" "$GPU_DEVFREQ"
         printf "GPU_MAX='%s'\n" "$GPU_MAX"
@@ -444,9 +610,13 @@ if [ "$CACHE_OK" != "1" ]; then
         printf "GPU_M_FLOOR_LVL='%s'\n" "$GPU_M_FLOOR_LVL"
         printf "GPU_STOCK_GOV='%s'\n" "$GPU_STOCK_GOV"
         printf "GPU_STOCK_THROTTLE='%s'\n" "$GPU_STOCK_THROTTLE"
+        printf "GPU_STOCK_IDLE_TIMER='%s'\n" "$GPU_STOCK_IDLE_TIMER"
+        printf "BUS_GROUPS='%s'\n" "$BUS_GROUPS"
+        printf "BUS_BOOST_FILES='%s'\n" "$BUS_BOOST_FILES"
         printf "BUS_NODES='%s'\n" "$BUS_NODES"
         printf "BUS_RW_FILES='%s'\n" "$BUS_RW_FILES"
         printf "UFS_CLK_NODES='%s'\n" "$UFS_CLK_NODES"
+        printf "UFS_DEVFREQ_NODES='%s'\n" "$UFS_DEVFREQ_NODES"
         printf "SOFT_COOLERS='%s'\n" "$SOFT_COOLERS"
         printf "GPU_COOLERS='%s'\n" "$GPU_COOLERS"
         printf "SOFT_ZONES='%s'\n" "$SOFT_ZONES"
@@ -456,7 +626,21 @@ if [ "$CACHE_OK" != "1" ]; then
         printf "STOCK_FAS='%s'\n" "$STOCK_FAS"
         printf "STOCK_FAS_MEM='%s'\n" "$STOCK_FAS_MEM"
         printf "STOCK_FAS_GC_LIMIT='%s'\n" "$STOCK_FAS_GC_LIMIT"
+        printf "STOCK_FAS_GC_UCLAMP='%s'\n" "$STOCK_FAS_GC_UCLAMP"
+        printf "STOCK_PEM_THML='%s'\n" "$STOCK_PEM_THML"
+        printf "STOCK_TSHELL_EN='%s'\n" "$STOCK_TSHELL_EN"
+        printf "STOCK_TSHELL_AMB='%s'\n" "$STOCK_TSHELL_AMB"
+        printf "STOCK_HEAT_QUOTA='%s'\n" "$STOCK_HEAT_QUOTA"
+        printf "STOCK_HEAT_CPUS='%s'\n" "$STOCK_HEAT_CPUS"
+        printf "STOCK_CPUFREQ_BOOST='%s'\n" "$STOCK_CPUFREQ_BOOST"
         printf "STOCK_SCHED_BOOST='%s'\n" "$STOCK_SCHED_BOOST"
+        printf "STOCK_WALT_FMAX='%s'\n" "${STOCK_WALT_FMAX//\'/}"
+        printf "STOCK_WALT_ASYM='%s'\n" "${STOCK_WALT_ASYM//\'/}"
+        printf "STOCK_WALT_CPL='%s'\n" "${STOCK_WALT_CPL//\'/}"
+        printf "STOCK_CS_TOP='%s'\n" "$STOCK_CS_TOP"
+        printf "STOCK_CS_FG='%s'\n" "$STOCK_CS_FG"
+        printf "STOCK_CS_BG='%s'\n" "$STOCK_CS_BG"
+        printf "STOCK_CS_SBG='%s'\n" "$STOCK_CS_SBG"
         printf "STOCK_SWAPPINESS='%s'\n" "$STOCK_SWAPPINESS"
         printf "STOCK_VFS_PRESSURE='%s'\n" "$STOCK_VFS_PRESSURE"
     } > "${HW_CACHE}.tmp" 2>/dev/null
@@ -647,25 +831,26 @@ get_batt_temp_c10() {
 }
 
 get_max_cpu_temp_c() {
-    max_c=42
+    max_c=36
     for tf in $CPU_TEMP_ZONES; do
         t=""
         read -r t < "$tf" 2>/dev/null
-        case "$t" in ''|*[!0-9]*) continue ;; esac
+        case "$t" in ''|*[!0-9-]*) continue ;; esac
+        case "$t" in -*) continue ;; esac
         if [ "$t" -gt 1000 ]; then c=$(( t / 1000 )); else c="$t"; fi
-        [ "$c" -lt 130 ] && [ "$c" -gt "$max_c" ] && max_c="$c"
+        [ "$c" -ge 15 ] && [ "$c" -lt 125 ] && [ "$c" -gt "$max_c" ] && max_c="$c"
     done
     echo "$max_c"
 }
 
-# Completely disables ALL thermal & frequency-limiting controls in MONSTER+ (batched chmod: ~150ms!)
+# Completely disables ALL thermal, PEM, RSC, heatlimit & frequency-limiting controls in MONSTER+ Ultimate
 disable_all_thermal_control() {
-    [ "$CFG_THERMAL_BYPASS" != "1" ] && return 0
     for svc in $THERMAL_SVCS; do stop "$svc" 2>/dev/null; done
 
     # Single batched chmod unlock -> pure builtin writes -> single batched chmod 0444 lock
     chmod 0664 $SOFT_ZONES $SOFT_COOLERS \
-        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$CPUCAP_NOTIF" 2>/dev/null
+        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$FAS_DIR/fas_gc_uclamp" \
+        "$CPUCAP_NOTIF" "$PEM_THML" "$HEAT_QUOTA" "$HEAT_CPUS" "$TSHELL_EN" "$TSHELL_AMB" 2>/dev/null
 
     for zm in $SOFT_ZONES; do printf "disabled" > "$zm" 2>/dev/null; done
     for cs in $SOFT_COOLERS; do printf "0" > "$cs" 2>/dev/null; done
@@ -673,14 +858,24 @@ disable_all_thermal_control() {
     w_raw "$FAS_DIR/fla_enable" "0"
     w_raw "$FAS_DIR/fas_mem/enable" "0"
     w_raw "$FAS_DIR/fas_gc_freq_limit" "0"
+    w_raw "$FAS_DIR/fas_gc_uclamp" "0"
     w_raw "$CPUCAP_NOTIF" "0"
+    # Switch Vivo PEM kernel driver into Mode 17 (OC / Benchmark Uncapped Thermal Mode) & neutralize heatlimit cgroups
+    w_raw "$PEM_THML" "17"
+    w_raw "$HEAT_QUOTA" "-1"
+    w_raw "$HEAT_CPUS" "0-7"
+    w_raw "$TSHELL_EN" "0"
+    w_raw "$TSHELL_AMB" "0"
+    w_raw "$UCLAMP_RESET" "1"
 
     chmod 0444 $SOFT_ZONES $SOFT_COOLERS \
-        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$CPUCAP_NOTIF" 2>/dev/null
+        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$FAS_DIR/fas_gc_uclamp" \
+        "$CPUCAP_NOTIF" "$PEM_THML" "$HEAT_QUOTA" "$HEAT_CPUS" "$TSHELL_EN" "$TSHELL_AMB" 2>/dev/null
 
     settings put system vivo_gamethermal_switch 0 2>/dev/null
-    # MediaTek PPM / FPSGO / FBT uncap if present
+    # MediaTek PPM / EARA / FPSGO / FBT uncap if present
     w_raw /proc/ppm/enabled "0"
+    w_raw /sys/kernel/eara_thermal/enable "0"
     w_raw /sys/module/fpsgo/parameters/enable "1"
     w_raw /sys/module/mtk_fpsgo/parameters/enable "1"
     w_raw /sys/kernel/fpsgo/fbt/boost_ta "1"
@@ -688,7 +883,8 @@ disable_all_thermal_control() {
 
 restore_all_thermal_control() {
     chmod 0664 $SOFT_COOLERS $SOFT_ZONES \
-        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$CPUCAP_NOTIF" 2>/dev/null
+        "$FAS_DIR/enable" "$FAS_DIR/fla_enable" "$FAS_DIR/fas_mem/enable" "$FAS_DIR/fas_gc_freq_limit" "$FAS_DIR/fas_gc_uclamp" \
+        "$CPUCAP_NOTIF" "$PEM_THML" "$HEAT_QUOTA" "$HEAT_CPUS" "$TSHELL_EN" "$TSHELL_AMB" 2>/dev/null
 
     for cs in $SOFT_COOLERS; do printf "0" > "$cs" 2>/dev/null; done
     for zm in $SOFT_ZONES; do printf "enabled" > "$zm" 2>/dev/null; done
@@ -696,8 +892,15 @@ restore_all_thermal_control() {
     w_raw "$FAS_DIR/fla_enable" "${STOCK_FLA:-1}"
     w_raw "$FAS_DIR/fas_mem/enable" "${STOCK_FAS_MEM:-1}"
     w_raw "$FAS_DIR/fas_gc_freq_limit" "${STOCK_FAS_GC_LIMIT:-1}"
+    w_raw "$FAS_DIR/fas_gc_uclamp" "${STOCK_FAS_GC_UCLAMP:-1}"
     w_raw "$CPUCAP_NOTIF" "1"
+    w_raw "$PEM_THML" "${STOCK_PEM_THML:-0}"
+    w_raw "$HEAT_QUOTA" "${STOCK_HEAT_QUOTA:--1}"
+    w_raw "$HEAT_CPUS" "${STOCK_HEAT_CPUS:-0-7}"
+    w_raw "$TSHELL_EN" "${STOCK_TSHELL_EN:-1}"
+    w_raw "$TSHELL_AMB" "${STOCK_TSHELL_AMB:-1}"
     w_raw /proc/ppm/enabled "1"
+    w_raw /sys/kernel/eara_thermal/enable "1"
 
     for svc in $THERMAL_SVCS; do start "$svc" 2>/dev/null; done
     ensure_vivo_perf_svcs_alive
@@ -706,52 +909,156 @@ restore_all_thermal_control() {
 
 uncap_msm_perf() {
     [ -e "$MSM_PERF" ] && w_lock "$MSM_PERF" "0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647"
+    [ -e "$MSM_PERF_MOD" ] && w_lock "$MSM_PERF_MOD" "0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647"
+}
+
+set_core_ctl_and_walt_mode() {
+    mode="$1"
+    if [ "$mode" = "max" ]; then
+        for ci in 1 2 3 4 5 6 7; do
+            if [ -f "/sys/devices/system/cpu/cpu${ci}/online" ]; then
+                chmod 0644 "/sys/devices/system/cpu/cpu${ci}/online" 2>/dev/null
+                printf "1" > "/sys/devices/system/cpu/cpu${ci}/online" 2>/dev/null
+            fi
+        done
+        if [ -n "$CORE_CTL_DIRS" ]; then
+            chmod 0664 $CORE_CTL_LOCK_NODES 2>/dev/null
+            for cc in $CORE_CTL_DIRS; do
+                cc_cpu="${cc%/core_ctl}"; cc_cpu="${cc_cpu##*/}"
+                cc_max=""
+                read -r cc_max < "$STOCK_DIR/corectl_${cc_cpu}.max" 2>/dev/null
+                [ -n "$cc_max" ] && [ -f "$cc/min_cpus" ] && printf "%s" "$cc_max" > "$cc/min_cpus" 2>/dev/null
+                printf "0" > "$cc/enable" 2>/dev/null
+            done
+            chmod 0444 $CORE_CTL_LOCK_NODES 2>/dev/null
+        fi
+        w_node "$CPUFREQ_BOOST" "1"
+        if [ -f /proc/sys/walt/sched_fmax_cap ]; then
+            cur_fmax=""
+            read -r cur_fmax < /proc/sys/walt/sched_fmax_cap 2>/dev/null
+            if [ -n "$cur_fmax" ]; then
+                uncap_vec=""
+                for _tok in $cur_fmax; do
+                    if [ -n "$uncap_vec" ]; then uncap_vec="$uncap_vec 2147483647"; else uncap_vec="2147483647"; fi
+                done
+                [ -n "$uncap_vec" ] && printf "%s" "$uncap_vec" > /proc/sys/walt/sched_fmax_cap 2>/dev/null
+            fi
+        fi
+        [ -f /proc/sys/walt/sched_asymcap_boost ] && w_raw /proc/sys/walt/sched_asymcap_boost "1"
+        [ -f /proc/sys/walt/sched_conservative_pl ] && w_raw /proc/sys/walt/sched_conservative_pl "0"
+    else
+        if [ -n "$CORE_CTL_DIRS" ]; then
+            chmod 0664 $CORE_CTL_LOCK_NODES 2>/dev/null
+            for cc in $CORE_CTL_DIRS; do
+                cc_cpu="${cc%/core_ctl}"; cc_cpu="${cc_cpu##*/}"
+                cc_en=""; cc_min=""
+                read -r cc_en < "$STOCK_DIR/corectl_${cc_cpu}.en" 2>/dev/null
+                read -r cc_min < "$STOCK_DIR/corectl_${cc_cpu}.min" 2>/dev/null
+                [ -n "$cc_min" ] && [ -f "$cc/min_cpus" ] && printf "%s" "$cc_min" > "$cc/min_cpus" 2>/dev/null
+                printf "%s" "${cc_en:-1}" > "$cc/enable" 2>/dev/null
+            done
+        fi
+        for ci in 1 2 3 4 5 6 7; do
+            [ -f "/sys/devices/system/cpu/cpu${ci}/online" ] && printf "1" > "/sys/devices/system/cpu/cpu${ci}/online" 2>/dev/null
+        done
+        w_node "$CPUFREQ_BOOST" "${STOCK_CPUFREQ_BOOST:-0}"
+        [ -n "$STOCK_WALT_FMAX" ] && [ -f /proc/sys/walt/sched_fmax_cap ] && printf "%s" "$STOCK_WALT_FMAX" > /proc/sys/walt/sched_fmax_cap 2>/dev/null
+        [ -n "$STOCK_WALT_ASYM" ] && [ -f /proc/sys/walt/sched_asymcap_boost ] && printf "%s" "$STOCK_WALT_ASYM" > /proc/sys/walt/sched_asymcap_boost 2>/dev/null
+        [ -n "$STOCK_WALT_CPL" ] && [ -f /proc/sys/walt/sched_conservative_pl ] && printf "%s" "$STOCK_WALT_CPL" > /proc/sys/walt/sched_conservative_pl 2>/dev/null
+    fi
 }
 
 set_bus_ddr_mode() {
-    [ -z "$BUS_NODES" ] && return 0
     mode="$1"
-    chmod 0664 $BUS_RW_FILES 2>/dev/null
-    for d in $BUS_NODES; do
-        safe_b="${d//[!A-Za-z0-9_]/_}"
-        bmin=""; bmax=""
-        read -r bmin < "$STOCK_DIR/bus_${safe_b}.min" 2>/dev/null
-        read -r bmax < "$STOCK_DIR/bus_${safe_b}.max" 2>/dev/null
-        if [ "$mode" = "max" ] && [ "$CFG_DDR_BUS_MAX" = "1" ]; then
-            [ -n "$bmax" ] && printf "%s" "$bmax" > "$d/max_freq" 2>/dev/null
-            [ -n "$bmax" ] && printf "%s" "$bmax" > "$d/min_freq" 2>/dev/null
-        else
+    [ -n "$BUS_BOOST_FILES" ] && chmod 0664 $BUS_BOOST_FILES 2>/dev/null
+    [ -n "$BUS_RW_FILES" ] && chmod 0664 $BUS_RW_FILES 2>/dev/null
+
+    if [ "$mode" = "max" ]; then
+        for bg in $BUS_GROUPS; do
+            gname="${bg##*/}"
+            ghw_max=""
+            read -r ghw_max < "$STOCK_DIR/bus_grp_${gname}.hwmax" 2>/dev/null
+            [ -n "$ghw_max" ] && printf "%s" "$ghw_max" > "$bg/boost_freq" 2>/dev/null
+        done
+        for d in $BUS_NODES; do
+            safe_b="${d//[!A-Za-z0-9_]/_}"
+            bpeak=""
+            read -r bpeak < "$STOCK_DIR/bus_${safe_b}.max" 2>/dev/null
+            if [ -n "$bpeak" ]; then
+                printf "%s" "$bpeak" > "$d/max_freq" 2>/dev/null
+                eff_max=""
+                read -r eff_max < "$d/max_freq" 2>/dev/null
+                [ -z "$eff_max" ] && eff_max="$bpeak"
+                printf "%s" "$eff_max" > "$d/min_freq" 2>/dev/null
+            fi
+        done
+        [ -n "$BUS_BOOST_FILES" ] && chmod 0444 $BUS_BOOST_FILES 2>/dev/null
+        [ -n "$BUS_RW_FILES" ] && chmod 0444 $BUS_RW_FILES 2>/dev/null
+    else
+        for bg in $BUS_GROUPS; do
+            gname="${bg##*/}"
+            sboost=""
+            read -r sboost < "$STOCK_DIR/bus_grp_${gname}.sboost" 2>/dev/null
+            [ -n "$sboost" ] && printf "%s" "$sboost" > "$bg/boost_freq" 2>/dev/null
+        done
+        for d in $BUS_NODES; do
+            safe_b="${d//[!A-Za-z0-9_]/_}"
+            bmin=""; bsmax=""
+            read -r bmin < "$STOCK_DIR/bus_${safe_b}.min" 2>/dev/null
+            read -r bsmax < "$STOCK_DIR/bus_${safe_b}.smax" 2>/dev/null
+            [ -z "$bsmax" ] && read -r bsmax < "$STOCK_DIR/bus_${safe_b}.max" 2>/dev/null
             [ -n "$bmin" ] && printf "%s" "$bmin" > "$d/min_freq" 2>/dev/null
-            [ -n "$bmax" ] && printf "%s" "$bmax" > "$d/max_freq" 2>/dev/null
-        fi
-    done
-    if [ "$mode" = "max" ] && [ "$CFG_DDR_BUS_MAX" = "1" ]; then
-        chmod 0444 $BUS_RW_FILES 2>/dev/null
+            [ -n "$bsmax" ] && printf "%s" "$bsmax" > "$d/max_freq" 2>/dev/null
+            [ -n "$bmin" ] && printf "%s" "$bmin" > "$d/min_freq" 2>/dev/null
+        done
     fi
 }
 
 set_ufs_mode() {
     mode="$1"
-    if [ "$mode" = "turbo" ] && [ "$CFG_UFS_TURBO" = "1" ]; then
-        for u in $UFS_CLK_NODES; do w_raw "$u" "0"; done
-        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
+    if [ "$mode" = "turbo" ]; then
+        for u in $UFS_CLK_NODES; do w_node "$u" "0"; done
+        for ud in $UFS_DEVFREQ_NODES; do
+            safe_u="${ud//[!A-Za-z0-9_]/_}"
+            umax=""
+            read -r umax < "$STOCK_DIR/ufsdf_${safe_u}.max" 2>/dev/null
+            if [ -n "$umax" ]; then
+                chmod 0664 "$ud/min_freq" "$ud/max_freq" 2>/dev/null
+                printf "%s" "$umax" > "$ud/max_freq" 2>/dev/null
+                printf "%s" "$umax" > "$ud/min_freq" 2>/dev/null
+                chmod 0444 "$ud/min_freq" "$ud/max_freq" 2>/dev/null
+            fi
+        done
+        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue /sys/block/sdd/queue /sys/block/sde/queue /sys/block/sdf/queue; do
             [ -d "$q" ] || continue
             w_raw "$q/iostats" "0"
-            w_raw "$q/read_ahead_kb" "512"
-            w_raw "$q/nr_requests" "256"
+            w_raw "$q/read_ahead_kb" "1024"
+            w_raw "$q/nr_requests" "512"
+            w_raw "$q/rq_affinity" "2"
         done
     else
-        for u in $UFS_CLK_NODES; do w_raw "$u" "1"; done
-        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue; do
+        for u in $UFS_CLK_NODES; do w_node "$u" "1"; done
+        for ud in $UFS_DEVFREQ_NODES; do
+            safe_u="${ud//[!A-Za-z0-9_]/_}"
+            umin=""; umax=""
+            read -r umin < "$STOCK_DIR/ufsdf_${safe_u}.min" 2>/dev/null
+            read -r umax < "$STOCK_DIR/ufsdf_${safe_u}.max" 2>/dev/null
+            chmod 0664 "$ud/min_freq" "$ud/max_freq" 2>/dev/null
+            [ -n "$umin" ] && printf "%s" "$umin" > "$ud/min_freq" 2>/dev/null
+            [ -n "$umax" ] && printf "%s" "$umax" > "$ud/max_freq" 2>/dev/null
+        done
+        for q in /sys/block/sda/queue /sys/block/sdb/queue /sys/block/sdc/queue /sys/block/sdd/queue /sys/block/sde/queue /sys/block/sdf/queue; do
             [ -d "$q" ] || continue
             bdev="${q%/queue}"; bdev="${bdev##*/}"
-            s_io=""; s_ra=""; s_nr=""
+            s_io=""; s_ra=""; s_nr=""; s_rqa=""
             read -r s_io < "$STOCK_DIR/ufs_${bdev}.iostats" 2>/dev/null
             read -r s_ra < "$STOCK_DIR/ufs_${bdev}.ra" 2>/dev/null
             read -r s_nr < "$STOCK_DIR/ufs_${bdev}.nr" 2>/dev/null
+            read -r s_rqa < "$STOCK_DIR/ufs_${bdev}.rqa" 2>/dev/null
             w_raw "$q/iostats" "${s_io:-1}"
             w_raw "$q/read_ahead_kb" "${s_ra:-128}"
             w_raw "$q/nr_requests" "${s_nr:-128}"
+            [ -n "$s_rqa" ] && w_raw "$q/rq_affinity" "$s_rqa"
         done
     fi
 }
@@ -764,10 +1071,6 @@ set_uclamp_mode() {
             w_raw "$cg/cpu.uclamp.min" "100"
             w_raw "$cg/cpu.uclamp.max" "max"
             w_raw "$cg/cpu.uclamp.latency_sensitive" "1"
-        elif [ "$mode" = "monster" ]; then
-            w_raw "$cg/cpu.uclamp.min" "45"
-            w_raw "$cg/cpu.uclamp.max" "max"
-            w_raw "$cg/cpu.uclamp.latency_sensitive" "1"
         else
             w_raw "$cg/cpu.uclamp.min" "0"
             w_raw "$cg/cpu.uclamp.max" "max"
@@ -775,10 +1078,18 @@ set_uclamp_mode() {
         fi
     done
     if [ "$mode" = "overdrive" ]; then
+        w_raw /dev/cpuset/top-app/cpus "0-7"
+        w_raw /dev/cpuset/foreground/cpus "0-6"
+        w_raw /dev/cpuset/background/cpus "0-1"
+        w_raw /dev/cpuset/system-background/cpus "0-1"
         w_raw /proc/sys/kernel/sched_boost "1"
         w_raw /proc/sys/vm/swappiness "10"
         w_raw /proc/sys/vm/vfs_cache_pressure "50"
     else
+        w_raw /dev/cpuset/top-app/cpus "${STOCK_CS_TOP:-0-7}"
+        w_raw /dev/cpuset/foreground/cpus "${STOCK_CS_FG:-0-7}"
+        w_raw /dev/cpuset/background/cpus "${STOCK_CS_BG:-0-3}"
+        w_raw /dev/cpuset/system-background/cpus "${STOCK_CS_SBG:-0-3}"
         w_raw /proc/sys/kernel/sched_boost "${STOCK_SCHED_BOOST:-0}"
         w_raw /proc/sys/vm/swappiness "${STOCK_SWAPPINESS:-100}"
         w_raw /proc/sys/vm/vfs_cache_pressure "${STOCK_VFS_PRESSURE:-100}"
@@ -786,26 +1097,59 @@ set_uclamp_mode() {
 }
 
 LAST_BOOSTED_PID=""
+LAST_THREAD_BOOST_TICK=0
 boost_foreground_game_pid() {
-    [ "$CFG_GAME_PRIO_BOOST" != "1" ] && return 0
     fg_pkg="$1"
     [ -z "$fg_pkg" ] && return 0
     gpid=$(pidof "$fg_pkg" 2>/dev/null)
     gpid="${gpid%% *}"
     [ -z "$gpid" ] && return 0
-    [ "$gpid" = "$LAST_BOOSTED_PID" ] && return 0
-    LAST_BOOSTED_PID="$gpid"
-    renice -n -20 -p "$gpid" 2>/dev/null
-    command -v ionice >/dev/null 2>&1 && ionice -c 1 -n 0 -p "$gpid" 2>/dev/null
-    [ -f /dev/cpuset/top-app/tasks ] && printf "%s" "$gpid" > /dev/cpuset/top-app/tasks 2>/dev/null
+
+    # Atomically keep entire game thread group inside top-app (and rescue out of PEM heatlimit cgroup!)
+    [ -f /dev/cpuset/top-app/cgroup.procs ] && printf "%s" "$gpid" > /dev/cpuset/top-app/cgroup.procs 2>/dev/null
     [ -f /dev/cpuctl/top-app/cgroup.procs ] && printf "%s" "$gpid" > /dev/cpuctl/top-app/cgroup.procs 2>/dev/null
+    [ -e "$UCLAMP_RESET" ] && w_raw "$UCLAMP_RESET" "1"
+
+    if [ "$gpid" != "$LAST_BOOSTED_PID" ] || [ $(( TICK - LAST_THREAD_BOOST_TICK )) -ge 4 ]; then
+        if [ "$gpid" != "$LAST_BOOSTED_PID" ]; then
+            command -v ionice >/dev/null 2>&1 && ionice -c 1 -n 0 -p "$gpid" 2>/dev/null
+            [ -e "$SVP_PID" ] && w_raw "$SVP_PID" "$gpid"
+        fi
+        LAST_BOOSTED_PID="$gpid"
+        LAST_THREAD_BOOST_TICK="$TICK"
+        BOOST_TIDS="$gpid"
+        for td in "/proc/$gpid/task"/*; do
+            [ -r "$td/comm" ] || continue
+            tid="${td##*/}"
+            [ "$tid" = "$gpid" ] && continue
+            tcomm=""
+            read -r tcomm < "$td/comm" 2>/dev/null
+            case "$tcomm" in
+                RenderThread*|UnityMain*|UnityGfx*|GameThread*|RHIThread*|FGTask*|Worker*|Job.Worker*|Vulkan*|GLThread*|NativeThread*|il2cpp*|AudioTrack*|AAudio*)
+                    BOOST_TIDS="$BOOST_TIDS $tid"
+                    ;;
+            esac
+        done
+        renice -n -20 -p $BOOST_TIDS 2>/dev/null
+    fi
 }
 
 unboost_game_pid() {
     if [ -n "$LAST_BOOSTED_PID" ]; then
-        renice -n 0 -p "$LAST_BOOSTED_PID" 2>/dev/null
+        if [ -d "/proc/$LAST_BOOSTED_PID/task" ]; then
+            ALL_TIDS=""
+            for td in "/proc/$LAST_BOOSTED_PID/task"/*; do
+                [ -d "$td" ] || continue
+                ALL_TIDS="$ALL_TIDS ${td##*/}"
+            done
+            [ -n "$ALL_TIDS" ] && renice -n 0 -p $ALL_TIDS 2>/dev/null
+        else
+            renice -n 0 -p "$LAST_BOOSTED_PID" 2>/dev/null
+        fi
         command -v ionice >/dev/null 2>&1 && ionice -c 2 -n 4 -p "$LAST_BOOSTED_PID" 2>/dev/null
+        [ -e "$SVP_PID" ] && w_raw "$SVP_PID" "0"
         LAST_BOOSTED_PID=""
+        LAST_THREAD_BOOST_TICK=0
     fi
 }
 
@@ -839,6 +1183,15 @@ has_boost_residue() {
         [ ! -w "$p/scaling_min_freq" ] && return 0
         [ ! -w "$p/scaling_governor" ] && return 0
         [ -n "$cmax" ] && [ "$cur_min" = "$cmax" ] && return 0
+    done
+    if [ -f "$PEM_THML" ]; then
+        pt=""
+        read -r pt < "$PEM_THML" 2>/dev/null
+        [ "$pt" = "17" ] && return 0
+        [ ! -w "$PEM_THML" ] && return 0
+    fi
+    for cc in $CORE_CTL_DIRS; do
+        [ ! -w "$cc/enable" ] && return 0
     done
     if [ "$GPU_VENDOR" = "Adreno" ] && [ -d "$KGSL" ]; then
         fclk=""; fnap=""; ggov=""
@@ -878,9 +1231,11 @@ restore_stock_everything() {
         return 0
     fi
 
-    # 1. Batch-unlock CPU, GPU & Bus nodes and restore exact stock dynamic scaling BEFORE restarting thermal HALs
-    chmod 0664 "$MSM_PERF" $CPU_LOCK_NODES $KGSL_LOCK_NODES $BUS_RW_FILES 2>/dev/null
+    # 1. Batch-unlock CPU, GPU, core_ctl & Bus nodes and restore exact stock dynamic scaling BEFORE restarting thermal HALs
+    chmod 0664 "$MSM_PERF" "$MSM_PERF_MOD" $CPU_LOCK_NODES $CORE_CTL_LOCK_NODES $KGSL_LOCK_NODES $BUS_BOOST_FILES $BUS_RW_FILES 2>/dev/null
     [ -e "$MSM_PERF" ] && w_raw "$MSM_PERF" "0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647"
+    [ -e "$MSM_PERF_MOD" ] && w_raw "$MSM_PERF_MOD" "0:2147483647 1:2147483647 2:2147483647 3:2147483647 4:2147483647 5:2147483647 6:2147483647 7:2147483647"
+    set_core_ctl_and_walt_mode "stock"
 
     for pname in $POLICIES; do
         p="$CPU_BASE/$pname"
@@ -901,6 +1256,7 @@ restore_stock_everything() {
         w_raw "$KGSL/force_rail_on" "0"
         w_raw "$KGSL/force_no_nap" "0"
         w_raw "$KGSL/bus_split" "1"
+        [ -f "$KGSL/idle_timer" ] && w_node "$KGSL/idle_timer" "${GPU_STOCK_IDLE_TIMER:-80}"
         w_raw "$KGSL/throttling" "$GPU_STOCK_THROTTLE"
         # KGSL: always widen min_pwrlevel FIRST so max_pwrlevel <= min_pwrlevel is valid
         w_raw "$KGSL/min_pwrlevel" "$GPU_LOWEST_LVL"
@@ -918,6 +1274,8 @@ restore_stock_everything() {
         w_raw /sys/module/ged/parameters/ged_boost_enable "0"
         w_raw /sys/module/ged/parameters/gpu_boost_enable "0"
         w_raw /sys/module/ged/parameters/gx_boost_on "0"
+        w_raw /sys/module/ged/parameters/gx_game_mode "0"
+        w_raw /sys/module/ged/parameters/boost_gpu_enable "0"
         if [ -n "$GPU_DEVFREQ" ] && [ -d "$GPU_DEVFREQ" ]; then
             chmod 0664 "$GPU_DEVFREQ/governor" "$GPU_DEVFREQ/min_freq" "$GPU_DEVFREQ/max_freq" 2>/dev/null
             [ -n "$GPU_STOCK_GOV" ] && w_raw "$GPU_DEVFREQ/governor" "$GPU_STOCK_GOV"
@@ -999,23 +1357,26 @@ check_battery_drift() {
     return 0
 }
 
-lock_clocks_monster_peak() {
+lock_clocks_overdrive_max() {
     mark_hw_dirty
     uncap_msm_perf
+    set_core_ctl_and_walt_mode "max"
     chmod 0664 $CPU_LOCK_NODES $KGSL_LOCK_NODES 2>/dev/null
-    CPU_MAX_LOCK_ONLY=""
     for pname in $POLICIES; do
         p="$CPU_BASE/$pname"
-        cmax=""; mfloor=""; cgov=""
+        cmax=""
         read -r cmax < "$STOCK_DIR/${pname}.max" 2>/dev/null
-        read -r mfloor < "$STOCK_DIR/${pname}.mfloor" 2>/dev/null
-        read -r cgov < "$STOCK_DIR/${pname}.gov" 2>/dev/null
-        [ -n "$cgov" ] && w_raw "$p/scaling_governor" "$cgov"
+        avail_govs=""
+        read -r avail_govs < "$p/scaling_available_governors" 2>/dev/null
+        case " $avail_govs " in
+            *" performance "*) w_raw "$p/scaling_governor" "performance" ;;
+        esac
+        [ -f "$p/walt/hispeed_freq" ] && [ -n "$cmax" ] && w_raw "$p/walt/hispeed_freq" "$cmax"
         [ -n "$cmax" ] && w_raw "$p/scaling_max_freq" "$cmax"
-        [ -n "$mfloor" ] && w_raw "$p/scaling_min_freq" "$mfloor"
-        CPU_MAX_LOCK_ONLY="$CPU_MAX_LOCK_ONLY $p/scaling_max_freq"
+        [ -n "$cmax" ] && w_raw "$p/scaling_min_freq" "$cmax"
+        [ -n "$cmax" ] && w_raw "$p/scaling_max_freq" "$cmax"
     done
-    chmod 0444 $CPU_MAX_LOCK_ONLY 2>/dev/null
+    chmod 0444 $CPU_LOCK_NODES 2>/dev/null
 
     if [ "$GPU_VENDOR" = "Adreno" ] && [ -d "$KGSL" ]; then
         w_raw "$KGSL/thermal_pwrlevel" "0"
@@ -1025,90 +1386,39 @@ lock_clocks_monster_peak() {
         w_raw "$KGSL/force_bus_on" "1"
         w_raw "$KGSL/force_rail_on" "1"
         w_raw "$KGSL/force_no_nap" "1"
+        [ -f "$KGSL/idle_timer" ] && w_node "$KGSL/idle_timer" "10000"
+        # Pin strictly to OPP 0 (highest frequency): max_pwrlevel=0 FIRST, then min_pwrlevel=0!
         w_raw "$KGSL/max_pwrlevel" "0"
-        w_raw "$KGSL/min_pwrlevel" "$GPU_M_FLOOR_LVL"
+        w_raw "$KGSL/min_pwrlevel" "0"
         w_raw "$KGSL/default_pwrlevel" "0"
-        w_raw "$KGSL/devfreq/adrenoboost" "2"
+        w_raw "$KGSL/devfreq/adrenoboost" "3"
+        g_govs=""
+        read -r g_govs < "$KGSL/devfreq/available_governors" 2>/dev/null
+        case " $g_govs " in
+            *" performance "*) w_raw "$KGSL/devfreq/governor" "performance" ;;
+        esac
         [ -n "$GPU_MAX" ] && w_raw "$KGSL/max_gpuclk" "$GPU_MAX"
         [ -n "$GPU_MAX" ] && w_raw "$KGSL/devfreq/max_freq" "$GPU_MAX"
-        [ -n "$GPU_M_FLOOR" ] && w_raw "$KGSL/devfreq/min_freq" "$GPU_M_FLOOR"
-        chmod 0444 "$KGSL/thermal_pwrlevel" "$KGSL/throttling" "$KGSL/max_pwrlevel" "$KGSL/max_gpuclk" "$KGSL/devfreq/max_freq" 2>/dev/null
+        [ -n "$GPU_MAX" ] && w_raw "$KGSL/devfreq/min_freq" "$GPU_MAX"
+        chmod 0444 $KGSL_LOCK_NODES 2>/dev/null
     elif [ "$GPU_VENDOR" = "MediaTek" ]; then
         w_raw /sys/module/ged/parameters/ged_boost_enable "1"
         w_raw /sys/module/ged/parameters/gpu_boost_enable "1"
         w_raw /sys/module/ged/parameters/gx_boost_on "1"
+        w_raw /sys/module/ged/parameters/gx_game_mode "1"
+        w_raw /sys/module/ged/parameters/boost_gpu_enable "1"
+        w_raw /proc/gpufreqv2/fix_target_opp_index "0"
+        [ -n "$GPU_MAX" ] && w_raw /proc/gpufreq/gpufreq_opp_freq "$GPU_MAX"
         if [ -n "$GPU_DEVFREQ" ] && [ -n "$GPU_MAX" ]; then
-            chmod 0664 "$GPU_DEVFREQ/max_freq" "$GPU_DEVFREQ/min_freq" 2>/dev/null
-            w_raw "$GPU_DEVFREQ/max_freq" "$GPU_MAX"
-            [ -n "$GPU_M_FLOOR" ] && w_raw "$GPU_DEVFREQ/min_freq" "$GPU_M_FLOOR"
-            chmod 0444 "$GPU_DEVFREQ/max_freq" 2>/dev/null
-        fi
-    fi
-    set_bus_ddr_mode "max"
-    set_ufs_mode "turbo"
-    set_uclamp_mode "monster"
-}
-
-lock_clocks_overdrive_max() {
-    mark_hw_dirty
-    uncap_msm_perf
-    chmod 0664 $CPU_LOCK_NODES $KGSL_LOCK_NODES 2>/dev/null
-    for pname in $POLICIES; do
-        p="$CPU_BASE/$pname"
-        cmax=""
-        read -r cmax < "$STOCK_DIR/${pname}.max" 2>/dev/null
-        if [ "$CFG_CPU_GOV_PERF" = "1" ]; then
-            avail_govs=""
-            read -r avail_govs < "$p/scaling_available_governors" 2>/dev/null
-            case " $avail_govs " in
-                *" performance "*) w_raw "$p/scaling_governor" "performance" ;;
-            esac
-        fi
-        [ -n "$cmax" ] && w_raw "$p/scaling_max_freq" "$cmax"
-        [ -n "$cmax" ] && w_raw "$p/scaling_min_freq" "$cmax"
-    done
-    chmod 0444 $CPU_LOCK_NODES 2>/dev/null
-
-    if [ "$CFG_GPU_MAX_LOCK" = "1" ]; then
-        if [ "$GPU_VENDOR" = "Adreno" ] && [ -d "$KGSL" ]; then
-            w_raw "$KGSL/thermal_pwrlevel" "0"
-            w_raw "$KGSL/throttling" "0"
-            w_raw "$KGSL/bus_split" "0"
-            w_raw "$KGSL/force_clk_on" "1"
-            w_raw "$KGSL/force_bus_on" "1"
-            w_raw "$KGSL/force_rail_on" "1"
-            w_raw "$KGSL/force_no_nap" "1"
-            # Pin strictly to OPP 0 (highest frequency): max_pwrlevel=0 FIRST, then min_pwrlevel=0!
-            w_raw "$KGSL/max_pwrlevel" "0"
-            w_raw "$KGSL/min_pwrlevel" "0"
-            w_raw "$KGSL/default_pwrlevel" "0"
-            w_raw "$KGSL/devfreq/adrenoboost" "3"
+            chmod 0664 "$GPU_DEVFREQ/governor" "$GPU_DEVFREQ/max_freq" "$GPU_DEVFREQ/min_freq" 2>/dev/null
             g_govs=""
-            read -r g_govs < "$KGSL/devfreq/available_governors" 2>/dev/null
+            read -r g_govs < "$GPU_DEVFREQ/available_governors" 2>/dev/null
             case " $g_govs " in
-                *" performance "*) w_raw "$KGSL/devfreq/governor" "performance" ;;
+                *" performance "*) w_raw "$GPU_DEVFREQ/governor" "performance" ;;
             esac
-            [ -n "$GPU_MAX" ] && w_raw "$KGSL/max_gpuclk" "$GPU_MAX"
-            [ -n "$GPU_MAX" ] && w_raw "$KGSL/devfreq/max_freq" "$GPU_MAX"
-            [ -n "$GPU_MAX" ] && w_raw "$KGSL/devfreq/min_freq" "$GPU_MAX"
-            chmod 0444 $KGSL_LOCK_NODES 2>/dev/null
-        elif [ "$GPU_VENDOR" = "MediaTek" ]; then
-            w_raw /sys/module/ged/parameters/ged_boost_enable "1"
-            w_raw /sys/module/ged/parameters/gpu_boost_enable "1"
-            w_raw /sys/module/ged/parameters/gx_boost_on "1"
-            w_raw /proc/gpufreqv2/fix_target_opp_index "0"
-            [ -n "$GPU_MAX" ] && w_raw /proc/gpufreq/gpufreq_opp_freq "$GPU_MAX"
-            if [ -n "$GPU_DEVFREQ" ] && [ -n "$GPU_MAX" ]; then
-                chmod 0664 "$GPU_DEVFREQ/governor" "$GPU_DEVFREQ/max_freq" "$GPU_DEVFREQ/min_freq" 2>/dev/null
-                g_govs=""
-                read -r g_govs < "$GPU_DEVFREQ/available_governors" 2>/dev/null
-                case " $g_govs " in
-                    *" performance "*) w_raw "$GPU_DEVFREQ/governor" "performance" ;;
-                esac
-                w_raw "$GPU_DEVFREQ/max_freq" "$GPU_MAX"
-                w_raw "$GPU_DEVFREQ/min_freq" "$GPU_MAX"
-                chmod 0444 "$GPU_DEVFREQ/governor" "$GPU_DEVFREQ/max_freq" "$GPU_DEVFREQ/min_freq" 2>/dev/null
-            fi
+            w_raw "$GPU_DEVFREQ/max_freq" "$GPU_MAX"
+            w_raw "$GPU_DEVFREQ/min_freq" "$GPU_MAX"
+            chmod 0444 "$GPU_DEVFREQ/governor" "$GPU_DEVFREQ/max_freq" "$GPU_DEVFREQ/min_freq" 2>/dev/null
         fi
     fi
 
@@ -1117,48 +1427,73 @@ lock_clocks_overdrive_max() {
     set_uclamp_mode "overdrive"
 }
 
-# Comprehensive zero-fork drift guard: catches ANY CPU cap, GPU pwrlevel/clock drop, cooler rise, or FLA reset!
+# Comprehensive zero-fork drift guard: catches ANY CPU/core_ctl/PEM/heatlimit/cooler/GPU/bus drop!
 check_boost_drift() {
-    mode="$1"
     for pname in $POLICIES; do
         p="$CPU_BASE/$pname"
-        cmax=""; cur_max=""
+        cmax=""; cur_max=""; cur_min=""; cur_gov=""; avail_govs=""
         read -r cmax < "$STOCK_DIR/${pname}.max" 2>/dev/null
         [ -z "$cmax" ] && continue
         read -r cur_max < "$p/scaling_max_freq" 2>/dev/null
-        if [ "$cur_max" != "$cmax" ]; then return 1; fi
-        if [ "$mode" = "overdrive" ]; then
-            cur_min=""
-            read -r cur_min < "$p/scaling_min_freq" 2>/dev/null
-            if [ "$cur_min" != "$cmax" ]; then return 1; fi
+        read -r cur_min < "$p/scaling_min_freq" 2>/dev/null
+        read -r cur_gov < "$p/scaling_governor" 2>/dev/null
+        if [ "$cur_max" != "$cmax" ] || [ "$cur_min" != "$cmax" ]; then return 1; fi
+        read -r avail_govs < "$p/scaling_available_governors" 2>/dev/null
+        case " $avail_govs " in
+            *" performance "*) [ "$cur_gov" != "performance" ] && return 1 ;;
+        esac
+    done
+
+    for cc in $CORE_CTL_DIRS; do
+        cen=""
+        read -r cen < "$cc/enable" 2>/dev/null
+        [ "$cen" != "0" ] && return 1
+    done
+    for ci in 1 2 3 4 5 6 7; do
+        if [ -f "/sys/devices/system/cpu/cpu${ci}/online" ]; then
+            con=""
+            read -r con < "/sys/devices/system/cpu/cpu${ci}/online" 2>/dev/null
+            [ "$con" = "0" ] && return 1
         fi
     done
 
-    if [ "$CFG_THERMAL_BYPASS" = "1" ]; then
-        if [ -e "$FAS_DIR/fla_enable" ]; then
-            fl=""
-            read -r fl < "$FAS_DIR/fla_enable" 2>/dev/null
-            [ "$fl" != "0" ] && return 1
-        fi
-        for cs in $SOFT_COOLERS; do
-            cv=""
-            read -r cv < "$cs" 2>/dev/null
-            [ -n "$cv" ] && [ "$cv" != "0" ] && return 1
-        done
+    if [ -e "$PEM_THML" ]; then
+        pt=""
+        read -r pt < "$PEM_THML" 2>/dev/null
+        [ "$pt" != "17" ] && return 1
     fi
+    if [ -e "$HEAT_QUOTA" ]; then
+        hq=""
+        read -r hq < "$HEAT_QUOTA" 2>/dev/null
+        [ -n "$hq" ] && [ "$hq" != "-1" ] && return 1
+    fi
+    if [ -e "$FAS_DIR/fla_enable" ]; then
+        fl=""
+        read -r fl < "$FAS_DIR/fla_enable" 2>/dev/null
+        [ "$fl" != "0" ] && return 1
+    fi
+    for cs in $SOFT_COOLERS; do
+        cv=""
+        read -r cv < "$cs" 2>/dev/null
+        [ -n "$cv" ] && [ "$cv" != "0" ] && return 1
+    done
+
+    for bg in $BUS_GROUPS; do
+        gname="${bg##*/}"
+        ghw_max=""; cur_bf=""
+        read -r ghw_max < "$STOCK_DIR/bus_grp_${gname}.hwmax" 2>/dev/null
+        read -r cur_bf < "$bg/boost_freq" 2>/dev/null
+        [ -n "$ghw_max" ] && [ "$cur_bf" != "$ghw_max" ] && return 1
+    done
 
     if [ "$GPU_VENDOR" = "Adreno" ] && [ -d "$KGSL" ]; then
-        tp=""; mxp=""
+        tp=""; mxp=""; mnp=""; gclk=""
         read -r tp < "$KGSL/thermal_pwrlevel" 2>/dev/null
         read -r mxp < "$KGSL/max_pwrlevel" 2>/dev/null
-        if [ "$tp" != "0" ] || [ "$mxp" != "0" ]; then return 1; fi
-        if [ "$mode" = "overdrive" ] && [ "$CFG_GPU_MAX_LOCK" = "1" ]; then
-            mnp=""; gclk=""
-            read -r mnp < "$KGSL/min_pwrlevel" 2>/dev/null
-            read -r gclk < "$KGSL/max_gpuclk" 2>/dev/null
-            if [ "$mnp" != "0" ]; then return 1; fi
-            if [ -n "$GPU_MAX" ] && [ "$gclk" != "$GPU_MAX" ]; then return 1; fi
-        fi
+        read -r mnp < "$KGSL/min_pwrlevel" 2>/dev/null
+        read -r gclk < "$KGSL/max_gpuclk" 2>/dev/null
+        if [ "$tp" != "0" ] || [ "$mxp" != "0" ] || [ "$mnp" != "0" ]; then return 1; fi
+        if [ -n "$GPU_MAX" ] && [ "$gclk" != "$GPU_MAX" ]; then return 1; fi
     fi
     return 0
 }
@@ -1605,7 +1940,7 @@ while true; do
     # Exact sidebar mode resolution:
     #  - Battery Saver -> BATTERY_LOW
     #  - Balanced      -> GAME_BALANCED (100% stock Balanced — untouched or fully restored!)
-    #  - MONSTER+      -> Full unthrottled OVERDRIVE (or MONSTER_PLUS if Dynamic Peak selected)
+    #  - MONSTER+      -> 100% ULTIMATE OVERDRIVE (Max CPU/GPU/DDR/UFS/Threads & Zero Thermal Throttling!)
     EFFECTIVE_SIDEBAR="balanced"
     if [ "$SIDEBAR_MODE" = "monster_plus" ]; then
         EFFECTIVE_SIDEBAR="monster_plus"
@@ -1629,28 +1964,11 @@ while true; do
     if [ "$EFFECTIVE_SIDEBAR" = "battery" ]; then
         TARGET="BATTERY_LOW"
     elif [ "$EFFECTIVE_SIDEBAR" = "monster_plus" ]; then
-        if [ "$CFG_PERF_PROFILE" = "monster" ]; then
-            TARGET="MONSTER_PLUS"
-        else
-            TARGET="OVERDRIVE"
-        fi
+        TARGET="OVERDRIVE"
     else
         TARGET="GAME_BALANCED"
     fi
-
-    # Mandatory Emergency Thermal Cutoff (Silicon >= CFG_THERMAL_CUTOFF_C [80..95C] or Battery >= 46.0C) with hysteresis!
-    CUTOFF_C="$CFG_THERMAL_CUTOFF_C"
-    RECOVER_C=$(( CUTOFF_C - 6 ))
-    [ "$RECOVER_C" -lt 74 ] && RECOVER_C=74
-    if [ "$CTEMP" -ge "$CUTOFF_C" ] || [ "$BTEMP" -ge "$BATT_CUTOFF_C10" ]; then
-        THERMAL_CUTOFF_ACTIVE=1
-    elif [ "$THERMAL_CUTOFF_ACTIVE" = "1" ] && [ "$CTEMP" -le "$RECOVER_C" ] && [ "$BTEMP" -le "$BATT_RECOVER_C10" ]; then
-        THERMAL_CUTOFF_ACTIVE=0
-    fi
-
-    if [ "$THERMAL_CUTOFF_ACTIVE" = "1" ] && { [ "$TARGET" = "OVERDRIVE" ] || [ "$TARGET" = "MONSTER_PLUS" ]; }; then
-        TARGET="THERMAL_GUARD"
-    fi
+    THERMAL_CUTOFF_ACTIVE=0
 
     # Optional one-shot RAM cache clean on first tick of game entry
     if [ "$TICK" -eq 1 ] && [ "$CFG_RAM_CLEAN_LAUNCH" = "1" ]; then
@@ -1659,7 +1977,7 @@ while true; do
     fi
 
     # Respect explicit Manual CPU/GPU Tuning from ManualTuningService without sysfs clock thrashing
-    if [ "$MANUAL_CPU_GPU" = "1" ] && [ "$TARGET" != "THERMAL_GUARD" ]; then
+    if [ "$MANUAL_CPU_GPU" = "1" ]; then
         boost_foreground_game_pid "$ACTIVE_PKG"
         CUR_STATE="MANUAL"
         write_telemetry
@@ -1669,45 +1987,19 @@ while true; do
     fi
 
     case "$TARGET" in
-        THERMAL_GUARD)
-            if [ "$CUR_STATE" != "THERMAL_GUARD" ] || [ "$DIRTY_HW" = "1" ] || [ "$THERMAL_STATE" != "stock" ] || has_boost_residue; then
-                restore_stock_everything force
-            fi
-            CUR_STATE="THERMAL_GUARD"
-            ;;
         OVERDRIVE)
-            if [ "$CFG_THERMAL_BYPASS" = "1" ] && [ "$THERMAL_STATE" != "bypass" ]; then
+            if [ "$THERMAL_STATE" != "bypass" ]; then
                 disable_all_thermal_control
                 THERMAL_STATE="bypass"
-            elif [ "$CFG_THERMAL_BYPASS" != "1" ] && [ "$THERMAL_STATE" != "stock" ]; then
-                restore_all_thermal_control
-                THERMAL_STATE="stock"
             fi
             if [ "$CUR_STATE" != "OVERDRIVE" ]; then
                 lock_clocks_overdrive_max
-            elif ! check_boost_drift "overdrive"; then
-                [ "$CFG_THERMAL_BYPASS" = "1" ] && disable_all_thermal_control
+            elif ! check_boost_drift; then
+                disable_all_thermal_control
                 lock_clocks_overdrive_max
             fi
             boost_foreground_game_pid "$ACTIVE_PKG"
             CUR_STATE="OVERDRIVE"
-            ;;
-        MONSTER_PLUS)
-            if [ "$CFG_THERMAL_BYPASS" = "1" ] && [ "$THERMAL_STATE" != "bypass" ]; then
-                disable_all_thermal_control
-                THERMAL_STATE="bypass"
-            elif [ "$CFG_THERMAL_BYPASS" != "1" ] && [ "$THERMAL_STATE" != "stock" ]; then
-                restore_all_thermal_control
-                THERMAL_STATE="stock"
-            fi
-            if [ "$CUR_STATE" != "MONSTER_PLUS" ]; then
-                lock_clocks_monster_peak
-            elif ! check_boost_drift "monster"; then
-                [ "$CFG_THERMAL_BYPASS" = "1" ] && disable_all_thermal_control
-                lock_clocks_monster_peak
-            fi
-            boost_foreground_game_pid "$ACTIVE_PKG"
-            CUR_STATE="MONSTER_PLUS"
             ;;
         BATTERY_LOW)
             if [ "$CUR_STATE" != "BATTERY_LOW" ] || ! check_battery_drift; then
@@ -1726,5 +2018,9 @@ while true; do
 
     write_telemetry
     apply_gpu_props_now
-    sleep 1.5 2>/dev/null || sleep 2
+    if [ "$CUR_STATE" = "OVERDRIVE" ]; then
+        sleep 1
+    else
+        sleep 1.5 2>/dev/null || sleep 2
+    fi
 done

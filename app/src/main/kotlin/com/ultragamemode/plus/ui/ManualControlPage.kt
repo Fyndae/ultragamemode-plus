@@ -167,42 +167,6 @@ fun ManualControlPage(
                     propFormatter = { it.toInt().toString() },
                     accentOverride = UltraPalette.overdrive(isDark)
                 )
-                UltraToggleRow(
-                    state = state,
-                    key = "persist.ugm.thermal_bypass",
-                    defaultValue = true,
-                    title = stringResource(R.string.thermal_auto_monster_title),
-                    summary = stringResource(R.string.thermal_auto_monster_summary),
-                    accentOverride = UltraPalette.overdrive(isDark)
-                )
-            }
-        }
-
-        item(key = "cg_monster_toggles") {
-            SectionHeader(stringResource(R.string.sec_monster_cpugpu))
-            SettingsGroupCard {
-                UltraToggleRow(
-                    state = state,
-                    key = "persist.ugm.cpu_gov_perf",
-                    defaultValue = true,
-                    title = stringResource(R.string.cpu_lock_all_title),
-                    summary = stringResource(R.string.cpu_lock_all_summary),
-                    showDivider = false
-                )
-                UltraToggleRow(
-                    state = state,
-                    key = "persist.ugm.gpu_max_lock",
-                    defaultValue = true,
-                    title = stringResource(R.string.gpu_peak_lock_title),
-                    summary = stringResource(R.string.gpu_peak_lock_summary)
-                )
-                UltraToggleRow(
-                    state = state,
-                    key = "persist.ugm.game_prio_boost",
-                    defaultValue = true,
-                    title = stringResource(R.string.game_prio_title),
-                    summary = stringResource(R.string.game_prio_summary)
-                )
             }
         }
 

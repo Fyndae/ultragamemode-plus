@@ -26,7 +26,7 @@ import io.github.libxposed.api.XposedModule;
 
 /**
  * Monster+ 3-Mode, KPL Esports Skin, Max Touch Sampling Rate,
- * 4D Shock, Bypass Charging, Game Filters & Sidebar Tools Hook (v10.4 Ultimate).
+ * 4D Shock, Bypass Charging, Game Filters & Sidebar Tools Hook (11.0 Ultimate).
  *
  * Author: Rakibul Islam Rifat / Black Rose | Supports OriginOS 4/5/6/7 on iQOO & Vivo (Qualcomm & MediaTek).
  * KPL skin PNGs are bundled inside this APK's assets/kpl_skin/ and extracted automatically.
@@ -48,6 +48,7 @@ public final class MonsterKplToolsHook {
     ));
 
     private static volatile String sLastPublishedSidebarMode = "";
+    private static final ThreadLocal<Boolean> sShiftingToMonsterPlus = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private MonsterKplToolsHook() {}
 
@@ -131,6 +132,18 @@ public final class MonsterKplToolsHook {
             final Object mEnh = HookResolver.getStaticField(modeTypeCls, "ENHANCED");
             if (mPlus != null) {
                 HookResolver.hookReturnConst(mod, cl, msPkg + ".a", "e", mPlus, MonsterKplToolsHook::monsterOn);
+                HookResolver.hook(mod, cl, msPkg + ".o", "l", new Class<?>[0], chain -> {
+                    if (Boolean.TRUE.equals(sShiftingToMonsterPlus.get())) {
+                        Object sysMode = HookResolver.callNoArg(chain.getThisObject(), "k");
+                        if (sysMode != null) {
+                            String sn = sysMode.toString();
+                            if ("NORMAL".equals(sn) || "POWER_SAVING".equals(sn)) {
+                                return sysMode;
+                            }
+                        }
+                    }
+                    return chain.proceed();
+                });
                 HookResolver.hook(mod, cl, msPkg + ".o", "g", new Class<?>[]{String.class}, chain -> {
                     Object res = chain.proceed();
                     if (monsterOn() && (res == mBase || res == mEnh)) return mPlus;
@@ -139,7 +152,14 @@ public final class MonsterKplToolsHook {
                 HookResolver.hook(mod, cl, msPkg + ".o", "w", new Class<?>[]{modeTypeCls}, chain -> {
                     Object a0 = chain.getArg(0);
                     Object eff = (monsterOn() && (a0 == mBase || a0 == mEnh)) ? mPlus : a0;
-                    Object res = (eff != a0) ? chain.proceed(new Object[]{eff}) : chain.proceed();
+                    boolean forcingPlus = (eff == mPlus);
+                    if (forcingPlus) sShiftingToMonsterPlus.set(Boolean.TRUE);
+                    Object res;
+                    try {
+                        res = (eff != a0) ? chain.proceed(new Object[]{eff}) : chain.proceed();
+                    } finally {
+                        if (forcingPlus) sShiftingToMonsterPlus.set(Boolean.FALSE);
+                    }
                     publishSidebarMode(cl, eff);
                     return res;
                 });
@@ -155,7 +175,45 @@ public final class MonsterKplToolsHook {
                     boolean on = Boolean.TRUE.equals(chain.getArg(0));
                     if (on) {
                         publishSidebarModeName(cl, "monster_plus");
+                    } else {
+                        Object sysMode = HookResolver.callNoArg(chain.getThisObject(), "k");
+                        if (sysMode != null) {
+                            String sn = sysMode.toString();
+                            if ("POWER_SAVING".equals(sn)) {
+                                publishSidebarModeName(cl, "battery");
+                            } else if (!"MONSTER_PLUS".equals(sn) && !"MONSTER".equals(sn)
+                                    && !"BOOST_PLUS".equals(sn) && !"ENHANCED".equals(sn)) {
+                                publishSidebarModeName(cl, "balanced");
+                            }
+                        }
                     }
+                    return res;
+                });
+                HookResolver.hook(mod, cl, msPkg + ".m", "r0", new Class<?>[]{String.class, boolean.class}, chain -> {
+                    Object res = chain.proceed();
+                    try {
+                        Object self = chain.getThisObject();
+                        String rawPkg = chain.getArg(0) instanceof String ? (String) chain.getArg(0) : "";
+                        String pkg = HookResolver.resolveActiveGamePkg(cl, rawPkg);
+                        Object targetMode = self != null ? HookResolver.getField(self, "m") : null;
+                        if (targetMode != null) {
+                            publishSidebarMode(cl, targetMode);
+                        } else {
+                            syncCurrentSidebarMode(cl);
+                        }
+                        Context ctx = HookResolver.resolveAssistantCtx(cl,
+                                self != null && HookResolver.getField(self, "h") instanceof Context
+                                        ? (Context) HookResolver.getField(self, "h") : null);
+                        if (ctx != null) {
+                            QChipDisplayHook.notifyEngineGameState(ctx, true, pkg, true);
+                        }
+                        HookResolver.postMain(() -> syncCurrentSidebarMode(cl), 1650L);
+                    } catch (Throwable ignored) {}
+                    return res;
+                });
+                HookResolver.hook(mod, cl, msPkg + ".m", "s0", new Class<?>[]{boolean.class}, chain -> {
+                    Object res = chain.proceed();
+                    syncCurrentSidebarMode(cl);
                     return res;
                 });
                 HookResolver.hook(mod, cl, msPkg + ".m", "I0", new Class<?>[]{int.class}, chain -> {
@@ -201,7 +259,15 @@ public final class MonsterKplToolsHook {
             Class<?> oCls = HookResolver.findClass(cl,
                     "com.vivo.gameassistant.homegui.sideslide.panels.performance.modeshift.o");
             Object inst = HookResolver.callStaticNoArg(oCls, "f");
-            Object mode = inst != null ? HookResolver.callNoArg(inst, "l") : null;
+            if (inst == null) return;
+            Object mode = null;
+            String activePkg = HookResolver.resolveActiveGamePkg(cl, "");
+            if (activePkg != null && !activePkg.isEmpty()) {
+                mode = HookResolver.call(inst, "g", new Class<?>[]{String.class}, activePkg);
+            }
+            if (mode == null) {
+                mode = HookResolver.callNoArg(inst, "l");
+            }
             if (mode != null) {
                 publishSidebarMode(cl, mode);
             }

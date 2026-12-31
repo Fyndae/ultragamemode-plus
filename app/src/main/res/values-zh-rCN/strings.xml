@@ -43,7 +43,7 @@
     <string name="sec_status_verified">APK 签名校验通过 (SHA-256)</string>
     <string name="sec_status_tampered">完整性校验未通过</string>
     <string name="toast_blocked_tamper">已拦截：APK 签名完整性校验失败</string>
-    <string name="dash_subtitle">v10.4 终极版 · 实时仪表盘</string>
+    <string name="dash_subtitle">11.0 · 实时仪表盘</string>
     <string name="pill_thermal_guard">过热保护</string>
     <string name="pill_manual">手动调校</string>
     <string name="pill_overdrive">极限超频</string>
@@ -70,10 +70,10 @@
     <string name="dash_standby_safe_note">待机中 · 临时 Root 安全模式（零系统分区修改，重启后自动恢复原厂状态）</string>
     <string name="sec_live_power_telemetry">实时供电遥测</string>
     <string name="sec_originos_auto_mode">OriginOS 自动模式</string>
-    <string name="monster_tier_title">MONSTER+ 性能档位</string>
-    <string name="monster_tier_summary">在游戏侧边栏选择 MONSTER+ 时自动对游戏魔盒内的应用生效。可在“处理器/显卡”与“供电与内存”页微调频率与内存。</string>
+    <string name="monster_tier_title">MONSTER+ 终极满血引擎</string>
+    <string name="monster_tier_summary" formatted="false">在侧边栏选择 MONSTER+ 时，100% 锁定 CPU、GPU、DDR/LLCC/L3、UFS 与渲染线程满频输出并彻底解除温控降频；选择“均衡”时保持 100% 原厂动态均衡。</string>
     <string name="monster_tier_dynamic">动态满血</string>
-    <string name="monster_tier_overdrive">狂暴满频锁定</string>
+    <string name="monster_tier_overdrive">100% 满血</string>
     <string name="sec_quick_toggles">快捷开关</string>
     <string name="quick_hz_title_fmt">解锁最高刷新率 (%1$d Hz)</string>
     <string name="quick_hz_locked_fmt">已通过 SurfaceFlinger 全局锁定 %1$d Hz</string>
@@ -83,7 +83,7 @@
     <string name="quick_hud_idle_sum">实时显示 FPS 帧率、CPU/GPU 频率、温度与旁路供电功率</string>
     <string name="cg_title">处理器 / 显卡</string>
     <string name="cg_sub_active_fmt">手动调校生效中 · %1$d°C 硬件过热熔断保护</string>
-    <string name="cg_sub_default">温控解除、MONSTER+ 加速与手动锁频</string>
+    <string name="cg_sub_default">手动 CPU / GPU 频率与温控管理</string>
     <string name="sec_thermal_control">温控策略</string>
     <string name="thermal_manual_title">解除温控降频（手动全局）</string>
     <string name="thermal_sum_tripped">已触发紧急过热保护！正在安全降温后再恢复。</string>
@@ -204,7 +204,7 @@
     <string name="color_sat_title">画面色彩饱和度增强</string>
     <string name="color_sat_summary">运行时 SurfaceFlinger 鲜艳度增强（1.00x 为原厂标准，重启自动复原）</string>
     <string name="keep_screen_on_title">监控时保持屏幕常亮</string>
-    <string name="keep_screen_on_summary">打开 Ultra Game Mode+ 界面期间防止屏幕自动熄屏</string>
+    <string name="keep_screen_on_summary">打开 Ultra Game Mode (Ultimate) 界面期间防止屏幕自动熄屏</string>
     <string name="sec_touch_sampling">触控采样率与跟手性增强</string>
     <string name="touch_gc_unlock_title">解锁游戏魔盒最高触控采样率</string>
     <string name="touch_gc_unlock_summary">在 OriginOS 游戏侧边栏中解锁最高硬件触控采样档位与职业赛事操控参数</string>
@@ -276,7 +276,7 @@
     <string name="dlg_touch_interval">采样间隔</string>
     <string name="dlg_touch_swipe_here">在此处快速画圈滑动</string>
     <string name="settings_title">设置</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 终极版</string>
+    <string name="settings_subtitle">Ultra Game Mode (Ultimate) · 11.0</string>
     <string name="sec_hud_fps">悬浮监视窗与帧率录制</string>
     <string name="hud_mode_off">关闭</string>
     <string name="hud_mode_fps">仅帧率</string>
@@ -323,7 +323,7 @@
     <string name="hook_diag_summary">查看 GameCube 与 GameWatch 进程内的实时模块注入状态日志</string>
     <string name="hook_diag_badge">日志</string>
     <string name="hook_diag_loading">正在读取模块诊断日志…</string>
-    <string name="hook_diag_empty">暂未捕获到 Ultra Game Mode+ 注入日志。\n\n请检查：\n1. 已在 LSPosed 管理器中启用 Ultra Game Mode+\n2. 作用域已勾选 游戏魔盒 (GameCube)、GameWatch 与游戏空间\n3. 点击上方“重启游戏魔盒”并启动任意已加入游戏魔盒的游戏</string>
+    <string name="hook_diag_empty">暂未捕获到 Ultra Game Mode (Ultimate) 注入日志。\n\n请检查：\n1. 已在 LSPosed 管理器中启用 Ultra Game Mode (Ultimate)\n2. 作用域已勾选 游戏魔盒 (GameCube)、GameWatch 与游戏空间\n3. 点击上方“重启游戏魔盒”并启动任意已加入游戏魔盒的游戏</string>
     <string name="activity_log_title">运行时操作记录</string>
     <string name="activity_log_summary_fmt">本次会话已记录 %1$d 条硬件调校与安全保护事件</string>
     <string name="activity_log_empty">本次会话暂无事件记录。</string>
@@ -372,7 +372,7 @@
     <string name="toast_hud_perm_needed">请授予“显示在其他应用上层”悬浮窗权限以开启 HUD</string>
     <string name="toast_hud_active">悬浮 HUD 已开启（双击胶囊录制帧率统计）</string>
     <string name="toast_monster_dynamic">MONSTER+ 已切换为：动态满血</string>
-    <string name="toast_monster_overdrive">MONSTER+ 已切换为：狂暴满频锁定</string>
+    <string name="toast_monster_overdrive">MONSTER+ 终极 100% 满血模式已就绪</string>
     <string name="toast_gpu_quality">已应用“画质优先”GPU 驱动配置</string>
     <string name="toast_gpu_max_fps">已应用“极限帧率”GPU 驱动配置</string>
     <string name="toast_gpu_balanced">已应用“均衡默认”GPU 驱动配置</string>

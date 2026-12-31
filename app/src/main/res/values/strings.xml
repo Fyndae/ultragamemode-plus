@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Ultra Game Mode+ Ultimate | Author: Rakibul Islam Rifat / Black Rose -->
 <resources>
-    <string name="app_name" translatable="false">Ultra Game Mode+</string>
+    <string name="app_name" translatable="false">Ultra Game Mode (Ultimate)</string>
     <string name="module_desc">Ultimate performance, Direct Drive hardware bypass, manual CPU/GPU/thermal/display/touch engine, and OriginOS Ultra Game Mode suite. By Rakibul Islam Rifat / Black Rose.</string>
     <string name="fgs_subtype_bypass_guard" translatable="false">Monitors hardware bypass charging safety conditions (USB online and 25% minimum battery capacity) and optional charge limit while active.</string>
     <string name="fgs_subtype_manual_tuning" translatable="false">Maintains runtime CPU/GPU manual tuning and enforces mandatory real-temperature thermal emergency cutoff.</string>
@@ -53,7 +53,7 @@
     <string name="sec_status_verified">APK Signature Verified (SHA-256)</string>
     <string name="sec_status_tampered">Integrity Check Failed</string>
     <string name="toast_blocked_tamper">Blocked: APK integrity verification failed</string>
-    <string name="dash_subtitle">v10.4 Ultimate · Dashboard</string>
+    <string name="dash_subtitle">11.0 · Dashboard</string>
     <string name="pill_thermal_guard">THERMAL GUARD</string>
     <string name="pill_manual">MANUAL</string>
     <string name="pill_overdrive">OVERDRIVE</string>
@@ -81,10 +81,10 @@
     <string name="dash_standby_safe_note">Standby · Runtime clocks &amp; thermals revert on reboot (use Full Cleanup in Settings to scrub persist props &amp; profiles)</string>
     <string name="sec_live_power_telemetry">Live Power Telemetry</string>
     <string name="sec_originos_auto_mode">OriginOS Auto Mode</string>
-    <string name="monster_tier_title">MONSTER+ Boost Tier</string>
-    <string name="monster_tier_summary">Engages automatically inside Ultra Game Mode apps when MONSTER+ is selected in the sidebar. Fine-tune clocks in CPU/GPU and memory in Power.</string>
+    <string name="monster_tier_title">MONSTER+ Ultimate Engine</string>
+    <string name="monster_tier_summary" formatted="false">Engages 100% maximum CPU, GPU, DDR/LLCC/L3, UFS &amp; RenderThread power with zero thermal throttling when MONSTER+ is selected in GameBar. Balanced stays 100% stock.</string>
     <string name="monster_tier_dynamic">Dynamic Peak</string>
-    <string name="monster_tier_overdrive">Extreme Overdrive</string>
+    <string name="monster_tier_overdrive">100% MAX</string>
     <string name="sec_quick_toggles">Quick Toggles</string>
     <string name="quick_hz_title_fmt">Max Refresh Rate (%1$d Hz)</string>
     <string name="quick_hz_locked_fmt">Locked to %1$d Hz via SurfaceFlinger</string>
@@ -94,7 +94,7 @@
     <string name="quick_hud_idle_sum">Live FPS, CPU/GPU clock, temp &amp; Direct Drive wattage overlay</string>
     <string name="cg_title">CPU / GPU</string>
     <string name="cg_sub_active_fmt">Manual Active · %1$d°C safety guard</string>
-    <string name="cg_sub_default">Thermal, MONSTER+ Boost &amp; Manual Clocks</string>
+    <string name="cg_sub_default">Manual CPU / GPU Clocks &amp; Thermal Control</string>
     <string name="sec_thermal_control">Thermal Control</string>
     <string name="thermal_manual_title">Disable Thermal Limit (Manual)</string>
     <string name="thermal_sum_tripped">Emergency cutoff tripped! Cooling down safely before re-enabling.</string>
@@ -216,7 +216,7 @@
     <string name="color_sat_title">Color Saturation</string>
     <string name="color_sat_summary">Runtime SurfaceFlinger vibrancy boost (1.00x = stock, auto-resets on reboot)</string>
     <string name="keep_screen_on_title">Keep Screen On</string>
-    <string name="keep_screen_on_summary">Prevents screen timeout while Ultra Game Mode+ is open</string>
+    <string name="keep_screen_on_summary">Prevents screen timeout while Ultra Game Mode (Ultimate) is open</string>
     <string name="sec_touch_sampling">Touch Sampling &amp; Response</string>
     <string name="touch_gc_unlock_title">Max GameBar Touch Rate</string>
     <string name="touch_gc_unlock_summary">Unlocks maximum hardware touch polling tiers &amp; competition parameters inside OriginOS GameBar</string>
@@ -288,7 +288,7 @@
     <string name="dlg_touch_interval">INTERVAL</string>
     <string name="dlg_touch_swipe_here">Swipe rapidly here</string>
     <string name="settings_title">Settings</string>
-    <string name="settings_subtitle">Ultra Game Mode+ · v10.4 Ultimate</string>
+    <string name="settings_subtitle">Ultra Game Mode (Ultimate) · 11.0</string>
     <string name="sec_hud_fps">Floating HUD &amp; FPS Stats</string>
     <string name="hud_mode_off">Off</string>
     <string name="hud_mode_fps">FPS</string>
@@ -335,7 +335,7 @@
     <string name="hook_diag_summary">Inspect live LSPosed hook status in GameCube &amp; GameWatch</string>
     <string name="hook_diag_badge">Logs</string>
     <string name="hook_diag_loading">Reading hook logs...</string>
-    <string name="hook_diag_empty">No Ultra Game Mode+ hook logs yet.\n\nVerify:\n1. Ultra Game Mode+ is enabled in LSPosed\n2. Scope includes GameCube, GameWatch &amp; GameSpace\n3. Restart GameCube &amp; launch any game selected in Ultra Game Mode</string>
+    <string name="hook_diag_empty">No Ultra Game Mode (Ultimate) hook logs yet.\n\nVerify:\n1. Ultra Game Mode (Ultimate) is enabled in LSPosed\n2. Scope includes GameCube, GameWatch &amp; GameSpace\n3. Restart GameCube &amp; launch any game selected in Ultra Game Mode</string>
     <string name="activity_log_title">Activity Log</string>
     <string name="activity_log_summary_fmt">%1$d runtime tuning &amp; safety events recorded this session</string>
     <string name="activity_log_empty">No events recorded yet.</string>
@@ -353,7 +353,7 @@
     <string name="full_cleanup_confirm_btn">Clean &amp; Revert</string>
     <string name="toast_full_cleanup_done">Full cleanup complete • All persist props, whitelists &amp; GPU profiles removed</string>
     <string name="sec_about_credits">About &amp; Credits</string>
-    <string name="about_version_badge" translatable="false">v10.4 Ultimate</string>
+    <string name="about_version_badge" translatable="false">11.0</string>
     <string name="about_author_label">Author · %1$s</string>
     <string name="about_credits_detail">Engineered by Rakibul Islam Rifat (Black Rose) for iQOO &amp; Vivo OriginOS · Direct Drive Hardware Bypass · Q-Chip Visual Engine · Full CPU/GPU, Display &amp; Touch Suite</string>
     <string name="about_native_shield_fmt">Native JNI Shield (%1$s) · Cert SHA-256: %2$s…</string>
@@ -385,7 +385,7 @@
     <string name="toast_hud_perm_needed">Grant \'Display over other apps\' permission to show Floating HUD</string>
     <string name="toast_hud_active">Floating HUD active (double-tap pill to record FPS)</string>
     <string name="toast_monster_dynamic">MONSTER+ set to Dynamic Peak</string>
-    <string name="toast_monster_overdrive">MONSTER+ set to Extreme Overdrive</string>
+    <string name="toast_monster_overdrive">MONSTER+ Ultimate 100% Maximum Power active</string>
     <string name="toast_gpu_quality">High Quality GPU profile applied</string>
     <string name="toast_gpu_max_fps">Max FPS GPU profile applied</string>
     <string name="toast_gpu_balanced">Balanced GPU profile applied</string>

@@ -956,7 +956,8 @@ public final class QChipDisplayHook {
                     Object r = chain.proceed();
                     try {
                         if (entering && ctx != null) {
-                            notifyEngineGameState(ctx, true, HookResolver.resolveActiveGamePkg(cl, pkg));
+                            MonsterKplToolsHook.syncCurrentSidebarMode(cl);
+                            notifyEngineGameState(ctx, true, HookResolver.resolveActiveGamePkg(cl, pkg), true);
                         }
                     } catch (Throwable ignored) {}
                     return r;
@@ -1003,6 +1004,19 @@ public final class QChipDisplayHook {
     }
 
     public static void hookGameWatch(XposedModule mod, ClassLoader cl) {
+        // Enable Picasso Monster+ support for all games inside GameWatch when Monster+ 3-Mode is active
+        HookResolver.hookReturnConst(mod, cl, "h0.h", "s", 1,
+                () -> UltraConf.getBool("persist.ugm.monster_3mode", true), String.class);
+
+        // Prevent GameWatch from capping FPS on non-whitelisted Ultra Game Mode titles
+        HookResolver.hook(mod, cl, "e0.c0", "s", new Class<?>[]{boolean.class}, chain -> {
+            if (Boolean.TRUE.equals(chain.getArg(0))
+                    && (UltraConf.getBool("persist.ugm.monster_3mode", true) || memcOn())) {
+                return chain.proceed(new Object[]{Boolean.FALSE});
+            }
+            return chain.proceed();
+        });
+
         // Bypass Q2/Iris frame-drop thermal throttle commands inside GameWatch
         HookResolver.hook(mod, cl, "p2.h", "g", new Class<?>[]{int.class, int[].class}, chain -> {
             if (memcOn() && chain.getArg(0) instanceof Integer && (Integer) chain.getArg(0) == 34004480) {

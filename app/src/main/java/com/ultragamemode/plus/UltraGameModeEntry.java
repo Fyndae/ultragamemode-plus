@@ -22,7 +22,7 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * Ultra Game Mode+ v10.4 Ultimate — Standalone LSPosed API 102 Entry Point.
+ * Ultra Game Mode (Ultimate) 11.0 — Standalone LSPosed API 102 Entry Point.
  * Author: Rakibul Islam Rifat / Black Rose.
  *
  * Unified OriginOS 6 & OriginOS 7 / Android 17 hook suite supporting iQOO & Vivo (QCOM & MTK).
@@ -79,7 +79,7 @@ public class UltraGameModeEntry extends XposedModule {
                 return;
             }
             UltraConf.init(this, this.processName);
-            HookResolver.log("v10.4 Ultimate (" + NativeShield.author() + ") loaded in " + this.processName);
+            HookResolver.log("Ultra Game Mode (Ultimate) 11.0 (" + NativeShield.author() + ") loaded in " + this.processName);
             if (isTargetProcess(this.processName)) {
                 installSystemPropertyOverrides();
             }

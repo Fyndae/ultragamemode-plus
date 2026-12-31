@@ -240,20 +240,6 @@ fun PowerAndRamPage(
                 )
                 UltraToggleRow(
                     state = state,
-                    key = "persist.ugm.ddr_bus_max",
-                    defaultValue = true,
-                    title = stringResource(R.string.ddr_bus_title),
-                    summary = stringResource(R.string.ddr_bus_summary)
-                )
-                UltraToggleRow(
-                    state = state,
-                    key = "persist.ugm.ufs_turbo",
-                    defaultValue = true,
-                    title = stringResource(R.string.ufs_boost_title),
-                    summary = stringResource(R.string.ufs_boost_summary)
-                )
-                UltraToggleRow(
-                    state = state,
                     key = "persist.ugm.ram_clean_launch",
                     defaultValue = false,
                     title = stringResource(R.string.ram_clean_launch_title),
